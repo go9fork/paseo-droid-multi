@@ -82,20 +82,31 @@ SDK 异常会保留错误码和请求 ID；脱敏后的具体原因写入插件�
 {
   "agents": {
     "providers": {
-      "droid-multi-a": { "label": "Droid 账号 A", "env": { "FACTORY_API_KEY": "fk-..." } },
-      "droid-multi-b": { "label": "Droid 账号 B", "env": { "FACTORY_API_KEY": "fk-..." } }
+      "droid-multi": { "label": "Droid · 本机账号" },
+      "droid-multi-b": { "label": "Droid · 账号 B", "env": { "FACTORY_API_KEY": "keychain:factory-account-b" } }
     }
   }
 }
 ```
 
-- 默认账号也可改名，只写 `label`，不要写 `env`：`"droid-multi": { "label": "Droid · 本机账号" }`。选择器和额度卡片都会使用这个名字。
+`FACTORY_API_KEY` 可以直接写 key，也可以写成引用，让插件在连接时从别处读取，key 就不必出现在 `config.json` 里：
+
+| 写法 | 来源 |
+| --- | --- |
+| `fk-...` | 直接写 key（明文保存在 config.json） |
+| `keychain:<服务名>` | macOS 钥匙串，等价于 `security find-generic-password -a "$USER" -s <服务名> -w`。写入：`security add-generic-password -a "$USER" -s <服务名> -U -w` |
+| `env:<变量名>` | Paseo 守护进程启动时的环境变量 |
+| `file:<路径>` | 文件内容，路径必须是绝对路径或以 `~/` 开头 |
+| `cmd:["op","read","op://vault/item/key"]` | 执行命令取标准输出；必须是 JSON 字符串数组，不经过 shell，10 秒超时 |
+
+- 只有 `FACTORY_API_KEY` 会被解析为引用，其他环境变量原样传给 droid。引用解析失败时，provider 状态会显示具体原因（只含引用本身，不含底层输出），不会退回默认登录。
+- 默认账号也可改名，只写 `label`，不要写 `env`。选择器和额度卡片都会使用这个名字。
 - 后缀只能用小写字母、数字和连字符（宿主对可配置插件 provider ID 的限制）；`label` 可省略，默认是 `Droid Multi <后缀>`。原有的 `droid-multi` 始终存在，使用本机 `droid` 的登录。
 - 每个 provider 有独立的状态目录（`plugin-state/<provider-id>/v2/`）、额度源（`<provider-id>-quota`）和模型目录；会话 ID 只属于创建它的 provider。
-- **改完配置必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件时，新 provider 会出现，但宿主还没读到它的 `env`，会话会静默使用本机默认登录，用的是错误的账号。顺序正确时，无效的 key 会直接报认证失败，实测可以据此确认 `env` 生效。
+- **改完配置必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件时，新 provider 会出现，但宿主还没读到它的 `env`，会话会静默使用本机默认登录，用的是错误的账号。
 - 账号清单只在插件启动时读取；增删账号后要重载插件，重载前确认没有运行中的任务或待处理审批。
-- **API key 以明文保存在 `config.json` 中。** 请限制该文件权限，不要提交或分享它。插件只在启动时读取账号 ID 和标签，不保存、不记录 key。
-- 额度：配置了 `FACTORY_API_KEY` 的账号不会借用本机订阅登录显示额度，`/limits` 会提示不可用（API key 能否读取额度尚未验证）。想看额度的账号可改用独立登录目录：在 `env` 里设置 `FACTORY_HOME_OVERRIDE`，并用该目录登录一次 Droid（该路径尚未用真实第二账号验证）。
+- 直接写 key 时请限制 `config.json` 的文件权限，不要提交或分享它。插件不保存、不记录 key；引用解析出的 key 只存在于插件进程内存和对应 droid 子进程的环境变量中。
+- 额度：配置了 `FACTORY_API_KEY`（直接或引用）的账号，会用该 key 读取 `/api/billing/limits`，全局 Usage 和 `/limits` 都显示该账号自己的额度。自定义了 `command` 的 provider，插件看不到实际登录，不显示额度，除非在 `env` 里给出 `FACTORY_HOME_OVERRIDE`。
 
 ## Capabilities
 

@@ -7,7 +7,7 @@ import {
 import type { ProviderCommand, ProviderPrompt } from "@getpaseo/plugin/server/provider";
 import type { UsageReport, UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { PROVIDER_ID } from "./identity";
-import { accountFor } from "./accounts";
+import { accountFor, type DroidAccount } from "./accounts";
 import { createDroidUsageSource } from "./usage";
 
 export const builtinCommands: readonly ProviderCommand[] = [
@@ -180,13 +180,14 @@ export function formatLimits(report: UsageReport): string {
     ...(report.details ?? []).map((detail) => `${detail.label}: ${detail.value}`)].join("\n");
 }
 export async function readSessionLimits(
-  env: Readonly<Record<string, string>>, usage?: UsageSourceRegistration, provider = PROVIDER_ID,
+  env: Readonly<Record<string, string>>, usage?: UsageSourceRegistration, account: DroidAccount | string = PROVIDER_ID,
 ): Promise<string> {
-  const source = usage ?? createDroidUsageSource({}, accountFor(provider));
+  const owner = typeof account === "string" ? accountFor(account) : account;
+  const source = usage ?? createDroidUsageSource({}, owner);
   // Windows CLI login uses USERPROFILE when HOME is absent. This is still the
   // launch's explicit home, never a fallback to the plugin process's account.
   const scopedEnv = process.platform === "win32" && !env.HOME && env.USERPROFILE ? { ...env, HOME: env.USERPROFILE } : env;
-  const accounts = await source.discover({ kind: "session", provider, env: scopedEnv });
+  const accounts = await source.discover({ kind: "session", provider: owner.id, env: scopedEnv });
   if (!accounts.length) return "Factory account quota is unavailable for this session's authentication or backend.";
   return formatLimits(await source.fetch(accounts[0].input));
 }

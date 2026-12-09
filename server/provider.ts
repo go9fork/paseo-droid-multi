@@ -40,6 +40,7 @@ import { createPermissionCompatibilityTransport } from "./permission-compatibili
 import { updateSessionSettings, DroidSettingsTimeoutError } from "./settings";
 import { TimelinePersistence } from "./persistence";
 import { droidErrorMessage } from "./errors";
+import { resolveApiKeyEnv } from "./secrets";
 import { DEFAULT_ACCOUNT, snapshotDirectory, type DroidAccount } from "./accounts";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { observeSession, type NativeUpdate, type NativeCompletion } from "./session-events";
@@ -71,7 +72,9 @@ export interface DroidDependencies {
   snapshotStore?: SnapshotStore;
   version?: (launch: ProviderLaunch) => Promise<string | undefined>;
   commands?: typeof createCommandTransport;
-  limits?: (env: Readonly<Record<string, string>>, source: undefined, provider: string) => Promise<string>;
+  /** 把 FACTORY_API_KEY 里的 keychain:/env:/file:/cmd: 引用解析成真实 key。 */
+  resolveEnv?: typeof resolveApiKeyEnv;
+  limits?: (env: Readonly<Record<string, string>>, source: undefined, account: DroidAccount) => Promise<string>;
   commandTimeoutMs?: number;
   compactionTimeoutMs?: number;
 }
@@ -84,8 +87,11 @@ export function createDroidProvider(deps: DroidDependencies = defaults, account:
     description: "Factory Droid through its direct SDK protocol",
     icon: "icon.svg",
     command: ["droid"],
-    async status({ launch }) {
-      if (!launch) return { available: false, diagnostic: "Install Droid and run `droid` once to sign in." };
+    async status({ launch: configured }) {
+      if (!configured) return { available: false, diagnostic: "Install Droid and run `droid` once to sign in." };
+      let launch: ProviderLaunch;
+      try { launch = await withResolvedKey(configured, deps); }
+      catch (error) { return { available: false, diagnostic: (error as Error).message }; }
       try {
         const { stdout } = await execCommand(launch.command, [...launch.args, "--version"], { env: launch.env, timeout: 5000, maxBuffer: 8192 });
         const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(stdout);
@@ -99,15 +105,16 @@ export function createDroidProvider(deps: DroidDependencies = defaults, account:
     async connect(request) {
       if (!request.versions.includes(1)) throw new Error("Provider protocol version 1 is required");
       if (!request.launch) throw new Error("Droid requires a daemon-resolved executable");
+      const launch = await withResolvedKey(request.launch, deps);
       const commandsRequested = request.capabilities.includes("prompt.command");
       let commandsAvailable = false;
       if (commandsRequested) {
         try {
-          const version = await (deps.version ?? droidVersion)(request.launch);
+          const version = await (deps.version ?? droidVersion)(launch);
           commandsAvailable = supportsCommands(version);
         } catch { /* Version discovery must not disable existing message sessions. */ }
       }
-      return connection(request.launch, negotiateProviderCapabilities(request.capabilities,
+      return connection(launch, negotiateProviderCapabilities(request.capabilities,
         commandsAvailable ? supported : supported.filter((value) => value !== "prompt.command")), deps, commandsRequested, account);
     },
   };
@@ -759,7 +766,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         text = formatContext(value);
         await refreshContext(slot);
       } else {
-        text = await commandWait(() => (deps.limits ?? readSessionLimits)({ ...launch.env, ...slot.config.env }, undefined, account.id),
+        text = await commandWait(() => (deps.limits ?? readSessionLimits)({ ...launch.env, ...slot.config.env }, undefined, account),
           controller.signal, deps.commandTimeoutMs ?? 15_000);
       }
       controller.signal.throwIfAborted();
@@ -885,6 +892,11 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       listeners.clear();
     },
   };
+}
+
+async function withResolvedKey(launch: ProviderLaunch, deps: DroidDependencies): Promise<ProviderLaunch> {
+  const env = await (deps.resolveEnv ?? resolveApiKeyEnv)(launch.env);
+  return env === launch.env ? launch : { ...launch, env };
 }
 
 function message(error: unknown): string { return droidErrorMessage(error); }

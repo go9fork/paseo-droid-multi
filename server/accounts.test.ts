@@ -82,3 +82,32 @@ test("accountFor 对未知 provider 返回只含 ID 的账号，对默认 ID 返
   assert.equal(accountFor(PROVIDER_ID), DEFAULT_ACCOUNT);
   assert.equal(accountFor("droid-multi-z").id, "droid-multi-z");
 });
+
+test("配置了自定义 command 的账号标记为外部登录，其他账号不标记", () => {
+  const accounts = parseAccounts(config({
+    "droid-multi": { command: ["/bin/wrapper"] },
+    "droid-multi-b": { command: ["/bin/droid-keychain.sh", "svc"], label: "B" },
+    "droid-multi-c": { env: { FACTORY_API_KEY: "k" } },
+    "droid-multi-d": { command: [] },
+  }));
+  const flags = Object.fromEntries(accounts.map((account) => [account.id, account.externalLogin === true]));
+  assert.deepEqual(flags, { "droid-multi": true, "droid-multi-b": true, "droid-multi-c": false, "droid-multi-d": false });
+  assert.equal(accounts.find((account) => account.id === "droid-multi-b")!.label, "B");
+});
+
+test("配置了 FACTORY_API_KEY（直接写或引用）的账号用 config 来源读取额度，且不保留 key 本身", () => {
+  const accounts = parseAccounts(config({
+    "droid-multi-b": { env: { FACTORY_API_KEY: "keychain:factory-account-b" } },
+    "droid-multi-c": { env: { FACTORY_API_KEY: "SECRET-C" } },
+    "droid-multi-d": { command: ["/other/wrapper"] },
+    "droid-multi-e": { env: { FACTORY_API_KEY: "  " } },
+  }));
+  const byId = Object.fromEntries(accounts.map((account) => [account.id, account]));
+  assert.deepEqual(byId["droid-multi-b"].apiKeySource, { kind: "config" });
+  assert.deepEqual(byId["droid-multi-c"].apiKeySource, { kind: "config" });
+  assert.equal(byId["droid-multi-d"].apiKeySource, undefined);
+  assert.equal(byId["droid-multi-e"].apiKeySource, undefined);
+  assert.equal(byId["droid-multi"].apiKeySource, undefined);
+  assert(!JSON.stringify(accounts).includes("SECRET-C"));
+  assert(!JSON.stringify(accounts).includes("factory-account-b"));
+});

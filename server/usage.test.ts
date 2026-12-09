@@ -221,3 +221,63 @@ test("账号额度源按自己的 provider 过滤，全局只读取显式配置�
   // 默认源不接管账号会话。
   assert.deepEqual(await make(undefined, { HOME: syntheticHome }).discover({ kind: "session", provider: "droid-multi-a", env: { HOME: syntheticHome } }), []);
 });
+
+test("外部登录账号（自定义 command 注入 key）不借用默认登录显示额度，除非显式给了登录目录", async () => {
+  const stores = new Map<string, string>([[loginPath("auth.v2.loginkeychain"), encrypted()]]);
+  const source = createDroidUsageSource({
+    env: {}, home: () => resolve("/wrong-default"), platform: "darwin", now: () => now,
+    exists: async (path) => stores.has(path), readText: async (path) => stores.get(path)!,
+    keychainKey: async () => key.toString("base64"), keyringKey: async () => key.toString("base64"),
+    fetch: async () => new Response("{}", { status: 200 }),
+  }, { id: "droid-multi-b", label: "B", externalLogin: true });
+  const env = { HOME: syntheticHome };
+  assert.deepEqual(await source.discover({ kind: "session", provider: "droid-multi-b", env }), []);
+  assert.equal((await source.discover({ kind: "session", provider: "droid-multi-b", env: { FACTORY_HOME_OVERRIDE: syntheticHome } })).length, 1);
+});
+
+function apiKeyFixture() {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const keyReads: unknown[] = [];
+  let status = 200;
+  let key: string | undefined = "synthetic-api-key";
+  const usage = createDroidUsageSource({
+    env: {}, now: () => now,
+    exists: async () => { throw new Error("API key 账号不应读取登录存储"); },
+    readText: async () => { throw new Error("API key 账号不应读取登录存储"); },
+    apiKey: async (value) => { keyReads.push(value); return key; },
+    fetch: async (input, init) => { requests.push({ url: String(input), init });
+      return new Response(JSON.stringify({ limits: { standard: { fiveHour: { usedPercent: 5, windowEnd: "2026-10-17T10:00:00Z" } } } }), { status }); },
+  }, { id: "droid-multi-b", label: "B", apiKeySource: { kind: "config" } });
+  return { usage, requests, keyReads, respond: (next: number) => { status = next; }, setKey: (next: string | undefined) => { key = next; } };
+}
+
+test("API key 账号通过自己的 key 读取额度，会话和全局共用同一个账号标识，input 里没有凭据", async () => {
+  const f = apiKeyFixture();
+  const global = await f.usage.discover({ kind: "global" });
+  const session = await f.usage.discover({ kind: "session", provider: "droid-multi-b", env: {} });
+  assert.equal(global.length, 1);
+  assert.deepEqual(session, global);
+  assert.deepEqual(await f.usage.discover({ kind: "session", provider: "droid-multi", env: {} }), []);
+  assert.deepEqual(await f.usage.discover({ kind: "session", provider: "droid-multi-b", env: { FACTORY_API_BASE_URL: "https://unrelated.invalid" } }), []);
+  assert(!JSON.stringify(global).includes("synthetic-api-key"));
+  assert.match(global[0].key, /^[A-Za-z0-9._-]{1,128}$/);
+  const report = await f.usage.fetch(global[0].input);
+  assert.equal(report.status, "available");
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].url, "https://api.factory.ai/api/billing/limits");
+  assert.equal((f.requests[0].init!.headers as Record<string, string>).Authorization, "Bearer synthetic-api-key");
+  assert.deepEqual(f.keyReads, [{ kind: "config", provider: "droid-multi-b" }]);
+});
+
+test("key 被拒绝或读不到时给出明确状态，不泄露内容，也不发请求", async () => {
+  const f = apiKeyFixture();
+  const [account] = await f.usage.discover({ kind: "global" });
+  f.respond(401);
+  assert.deepEqual(await f.usage.fetch(account.input), { status: "unavailable", problem: { kind: "rejected", status: 401, refreshedBy: "droid" } });
+  const before = f.requests.length;
+  f.setKey(undefined);
+  const report = await f.usage.fetch(account.input);
+  assert.equal(report.status, "error");
+  assert(!JSON.stringify(report).includes("synthetic-api-key"));
+  assert.equal(f.requests.length, before);
+});

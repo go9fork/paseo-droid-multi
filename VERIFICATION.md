@@ -239,4 +239,12 @@ Earlier test agents remain in the same workspace for manual inspection. Test fil
 - 测试后已删除测试 Agent、归档两个临时工作区，并把 `~/.paseo/config.json` 还原为原样（与测试前备份逐项一致，未改动 `droid-native` 及其旧 Agent）。
 - 默认账号改名：`config.json` 中 `"droid-multi": { "label": "Droid · 本机账号" }` 经 `paseo reload` 和插件重载后，`paseo provider ls` 与额度卡片都显示新名字；还原配置后恢复 `Droid Multi`。仅在命令行确认，桌面界面选择器未亲眼查看。
 - Paseo 0.20.2 的设置界面对 provider 只提供启用/禁用、模型、安装与诊断、删除，没有编辑 `env` 或显示名的入口（从随应用的前端包文案中确认，未逐页点开）。
-- 未验证：用真实 API key 的两个账号并行收发消息；API key 账号的额度读取；`FACTORY_HOME_OVERRIDE` 登录目录方案；手机端；完整退出重启桌面应用后的恢复。
+
+## 从钥匙串等来源读取 API key，2026-12-10
+
+- `FACTORY_API_KEY` 的值支持 `keychain:`、`env:`、`file:`、`cmd:` 引用（`server/secrets.ts`），由插件在 `status` 和 `connect` 时解析；额度读取时现读 config.json 再解析。引用错误只暴露引用本身。放弃了先前的包装脚本方案，因为它看不到会话环境里的 key，额度无法区分账号。
+- 测试：类型检查通过，235 项测试全部通过（新增 secrets、引用在 connect/status 的处理、API key 账号额度、外部登录账号不借用默认额度）。
+- 真实宿主（用户钥匙串里已有的 `factory-account-b`，只读取，未输出 key）：`droid-multi-b` 配置 `"FACTORY_API_KEY": "keychain:factory-account-b"` 后，经 `paseo reload` 和插件重载变为 available，模型列表可读。
+- 默认账号与账号 B 并行各完成一次真实模型回复，B 续聊一轮也正常。`paseo usage` 对两个账号显示不同的额度：B 的 Standard 5 小时/每周/每月为 5%/19%/6%，默认账号为 31%/88%/94%；`paseo usage --agent` 对 B 的会话返回 B 的额度。直接用该 key 请求 `/api/billing/limits` 得到 HTTP 200，与上面的数值一致，因此 API key 可以读取额度。
+- 测试后删除了两个测试 Agent、归档了临时工作区，并从 `config.json` 移除了测试用的 `droid-multi-b` 条目。`plugin-state/` 下遗留的 `droid-multi-a`、`droid-multi-b` 目录是测试快照，可手动删除。
+- 未验证：`file:` 和 `cmd:` 引用在真实宿主中的行为（仅有单元测试）；`FACTORY_HOME_OVERRIDE` 登录目录方案；桌面界面里选择器的显示；手机端；完整退出重启桌面应用后的恢复。

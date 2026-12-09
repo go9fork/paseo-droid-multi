@@ -139,3 +139,14 @@ test("limits 以会话所属的 provider 作用域读取额度", async () => {
   await readSessionLimits({ FACTORY_API_KEY: "k" }, source);
   assert.deepEqual(seen, ["droid-multi-a", "droid-multi"]);
 });
+
+test("limits 可直接使用账号对象，从而读取该账号的 API key 额度", async () => {
+  let used: string | undefined;
+  const source = { id: "test", label: "Test", input: {} as never,
+    async discover(scope: { kind: string; provider?: string }) { used = scope.provider; return [{ key: "k", input: {} }]; },
+    async fetch() { return { status: "available" as const, windows: [{ id: "w", label: "Standard", usedPct: 5, remainingPct: 95 }] }; },
+  };
+  const text = await readSessionLimits({}, source, { id: "droid-multi-b", label: "B", apiKeySource: { kind: "config" } });
+  assert.equal(used, "droid-multi-b");
+  assert.match(text, /Standard · 5% used/);
+});

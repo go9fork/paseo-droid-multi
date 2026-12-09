@@ -10,6 +10,7 @@ import contribute from "../index.server";
 import { createDroidProvider } from "./provider";
 import { createDroidUsageSource } from "./usage";
 import { accountFor, usageSourceId } from "./accounts";
+import { SecretReferenceError } from "./secrets";
 
 // 与 Paseo 0.20.2 plugin-process.js 的 registerProvider/registerUsageSource 校验一致。
 function hostLikeContext() {
@@ -98,4 +99,27 @@ test("账号额度源只处理自己 provider 的会话，默认源不接管账�
   assert.deepEqual(await source.discover({ kind: "session", provider: "droid-multi", env }), []);
   assert.deepEqual(await source.discover({ kind: "session", provider: "droid-multi-b", env }), []);
   assert.deepEqual(await base.discover({ kind: "session", provider: "droid-multi-a", env }), []);
+});
+
+test("connect 先把 FACTORY_API_KEY 引用解析成真实 key，再交给所有 droid 子进程使用", async () => {
+  const seen: Array<Record<string, string>> = [];
+  const provider = createDroidProvider({
+    version: async (launch: { env: Record<string, string> }) => { seen.push(launch.env); return "0.249.0"; },
+    resolveEnv: async (env: Record<string, string>) => ({ ...env, FACTORY_API_KEY: "resolved-secret" }),
+  } as never, { id: "droid-multi-b", label: "B" });
+  const launch = { command: "droid", args: [], env: { FACTORY_API_KEY: "keychain:factory-account-b", PATH: "/bin" } };
+  await provider.connect({ versions: [1], capabilities: ["prompt.command"], launch } as never);
+  assert.equal(seen[0].FACTORY_API_KEY, "resolved-secret");
+  assert.equal(seen[0].PATH, "/bin");
+  assert.equal(launch.env.FACTORY_API_KEY, "keychain:factory-account-b");
+});
+
+test("引用解析失败时 connect 抛出明确错误，status 显示不可用原因，且都不含底层内容", async () => {
+  const failing = async () => { throw new SecretReferenceError("无法解析 FACTORY_API_KEY 引用 keychain:missing"); };
+  const provider = createDroidProvider({ resolveEnv: failing } as never, { id: "droid-multi-b", label: "B" });
+  const launch = { command: "droid", args: [], env: { FACTORY_API_KEY: "keychain:missing" } };
+  await assert.rejects(provider.connect({ versions: [1], capabilities: [], launch } as never), /keychain:missing/);
+  const status = await provider.status!({ launch } as never);
+  assert.equal(status.available, false);
+  assert.match(String((status as { diagnostic?: string }).diagnostic), /keychain:missing/);
 });

@@ -8,6 +8,10 @@ export interface DroidAccount {
   readonly label: string;
   /** 额度全局范围的非敏感登录定位变量；没有时该账号不参与全局额度发现。 */
   readonly quotaEnv?: Readonly<Record<string, string>>;
+  /** 自定义了 command（例如从钥匙串注入 key 的包装脚本）：插件看不到实际登录，不能用默认登录冒充额度。 */
+  readonly externalLogin?: boolean;
+  /** 额度请求所用 API key 的来源；只记录去哪里取，不保留 key。 */
+  readonly apiKeySource?: { readonly kind: "config" };
 }
 
 export const DEFAULT_ACCOUNT: DroidAccount = Object.freeze({ id: PROVIDER_ID, label: PROVIDER_LABEL });
@@ -34,6 +38,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+/** 额度请求时现读 config.json 里该 provider 的 FACTORY_API_KEY（可能是引用），避免长期保存。 */
+export function readConfigApiKey(providerId: string, home = paseoHome()): string | undefined {
+  try {
+    const providers = record(record(record(JSON.parse(readFileSync(join(home, "config.json"), "utf8")))?.agents)?.providers);
+    const value = record(record(providers?.[providerId])?.env)?.FACTORY_API_KEY;
+    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  } catch { return undefined; }
+}
+
 /** 从 config.json 文本中解析额外账号；默认 provider 始终排在最前。 */
 export function parseAccounts(configText: string | undefined): DroidAccount[] {
   const accounts: DroidAccount[] = [DEFAULT_ACCOUNT];
@@ -42,8 +55,13 @@ export function parseAccounts(configText: string | undefined): DroidAccount[] {
   try { providers = record(record(record(JSON.parse(configText))?.agents)?.providers); }
   catch { console.warn(`[${PROVIDER_ID}] 无法解析 Paseo 配置，仅注册默认 provider`); return accounts; }
   if (!providers) return accounts;
-  const defaultLabel = record(providers[PROVIDER_ID])?.label;
-  if (typeof defaultLabel === "string" && defaultLabel.trim()) accounts[0] = { id: PROVIDER_ID, label: defaultLabel.trim() };
+  const hasCommand = (entry: Record<string, unknown>) => Array.isArray(entry.command) && entry.command.length > 0;
+  const defaultEntry = record(providers[PROVIDER_ID]) ?? {};
+  const defaultLabel = defaultEntry.label;
+  const labelled = typeof defaultLabel === "string" && defaultLabel.trim() ? defaultLabel.trim() : undefined;
+  if (labelled || hasCommand(defaultEntry)) {
+    accounts[0] = { id: PROVIDER_ID, label: labelled ?? PROVIDER_LABEL, ...(hasCommand(defaultEntry) ? { externalLogin: true } : {}) };
+  }
   for (const id of Object.keys(providers).filter((key) => ACCOUNT_ID.test(key)).sort()) {
     const entry = record(providers[id]) ?? {};
     const env = record(entry.env) ?? {};
@@ -55,7 +73,10 @@ export function parseAccounts(configText: string | undefined): DroidAccount[] {
     if (!apiKey && typeof env.FACTORY_HOME_OVERRIDE === "string" && env.FACTORY_HOME_OVERRIDE) {
       for (const key of QUOTA_ENV_KEYS) if (typeof env[key] === "string") quotaEnv[key] = env[key];
     }
-    accounts.push(Object.keys(quotaEnv).length ? { id, label, quotaEnv } : { id, label });
+    accounts.push({
+      id, label, ...(Object.keys(quotaEnv).length ? { quotaEnv } : {}), ...(hasCommand(entry) ? { externalLogin: true } : {}),
+      ...(apiKey ? { apiKeySource: { kind: "config" as const } } : {}),
+    });
   }
   return accounts;
 }
