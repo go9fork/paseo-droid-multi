@@ -1,9 +1,9 @@
 {
-  "id": "droid-native",
-  "name": "Droid Native",
+  "id": "droid-multi",
+  "name": "Droid Multi",
   "description": "Native Factory Droid sessions, steering, attachments and usage in Paseo.",
   "media": [],
-  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"], ["npm", "run", "build"]],
   "requirements": {
     "paseo": ">=0.11.4"
   }

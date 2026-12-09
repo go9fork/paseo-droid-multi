@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DroidMessage, FactoryDroidMessage } from "@factory/droid-sdk";
+import type { DroidMessage, FactoryDroidMessage } from "./droid-sdk.cjs";
 import { ProviderEventSchema, type ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 import { DroidTimeline } from "./timeline";
 

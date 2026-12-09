@@ -59,6 +59,10 @@ function safeText(value: string, limit: number, label = "Input"): string {
   return cleaned + (value.length > text.length ? `\n[${label} truncated in Paseo]` : "");
 }
 
+export function errorText(value: string): string {
+  return safeText(value, 2048, "错误");
+}
+
 function structuredPreview(input: unknown, maxText: number, label: string): string {
   let remaining = maxText;
   let nodes = MAX_NODES;

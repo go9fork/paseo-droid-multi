@@ -4,7 +4,7 @@ import {
   ReasoningEffort,
   type DroidSession,
   type ModelInfo,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import type { ProviderCatalog, ProviderConfigState } from "@getpaseo/plugin/server/provider";
 
 export const modes = [

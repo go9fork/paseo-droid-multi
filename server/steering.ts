@@ -6,7 +6,7 @@ import {
   LEGACY_FACTORY_API_VERSION,
   type MessageOptions,
   type StringFramedDroidClientTransport,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 
 export interface SteeringOptions extends Pick<MessageOptions, "images" | "files"> {
   messageId?: string;

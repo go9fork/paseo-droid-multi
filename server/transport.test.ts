@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DroidClient, ToolConfirmationOutcome } from "@factory/droid-sdk/node";
+import { DroidClient, ToolConfirmationOutcome, withJsonRpcCodec } from "./droid-sdk.cjs";
 import { createDroidTransport, withDroidDeadline } from "./transport";
 import { createPermissionCompatibilityTransport } from "./permission-compatibility";
 import { createSteeringTransport } from "./steering";
@@ -82,7 +82,7 @@ test("external transport close rejects an in-flight SDK request immediately", as
     process.stdin.on('end', () => {});
     setInterval(() => {}, 1_000);
   `));
-  const client = new DroidClient({ transport, requestTimeout: 10_000 });
+  const client = new DroidClient({ transport: withJsonRpcCodec(transport), requestTimeout: 10_000 });
   // The fake CLI never answers, so only a transport error can settle this.
   const pending = client.listModels().then(
     () => { throw new Error("Unexpected SDK response"); },
@@ -132,7 +132,7 @@ test("closing during a backpressured SDK write settles without an unhandled reje
   await new Promise<void>((resolve) => base.onMessage(() => resolve()));
   const compatibility = createPermissionCompatibilityTransport(base, () => ToolConfirmationOutcome.Cancel);
   const transport = createSteeringTransport(compatibility.transport).transport;
-  const client = new DroidClient({ transport, requestTimeout: 10_000 });
+  const client = new DroidClient({ transport: withJsonRpcCodec(transport), requestTimeout: 10_000 });
   // A paused peer cannot drain this frame. SDK 0.9.1 only observes its internal
   // response promise after send() settles, even when the caller catches errors.
   const pending = client.initializeSession({ cwd: "x".repeat(2 * 1024 * 1024), machineId: "synthetic" }).then(

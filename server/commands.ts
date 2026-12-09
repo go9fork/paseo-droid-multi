@@ -3,9 +3,10 @@ import { z } from "zod";
 import {
   FACTORY_PROTOCOL_VERSION, LEGACY_FACTORY_API_VERSION,
   type ListSkillsResult, type StringFramedDroidClientTransport,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import type { ProviderCommand, ProviderPrompt } from "@getpaseo/plugin/server/provider";
 import type { UsageReport } from "@getpaseo/plugin/server/usage";
+import { PROVIDER_ID } from "./identity";
 import { createDroidUsageSource } from "./usage";
 
 export const builtinCommands: readonly ProviderCommand[] = [
@@ -181,7 +182,7 @@ export async function readSessionLimits(env: Readonly<Record<string, string>>, s
   // Windows CLI login uses USERPROFILE when HOME is absent. This is still the
   // launch's explicit home, never a fallback to the plugin process's account.
   const scopedEnv = process.platform === "win32" && !env.HOME && env.USERPROFILE ? { ...env, HOME: env.USERPROFILE } : env;
-  const accounts = await source.discover({ kind: "session", provider: "droid-native", env: scopedEnv });
+  const accounts = await source.discover({ kind: "session", provider: PROVIDER_ID, env: scopedEnv });
   if (!accounts.length) return "Factory account quota is unavailable for this session's authentication or backend.";
   return formatLimits(await source.fetch(accounts[0].input));
 }

@@ -1,10 +1,10 @@
-# Droid Native for Paseo
+# Droid Multi for Paseo（基于 Droid Native）
 
 A community-maintained Paseo provider plugin that connects to the local Factory Droid CLI through `@factory/droid-sdk` and its `stream-jsonrpc` protocol.
 
 ## Installation
 
-Requires Node.js 22, Paseo 0.11.4 or later, and an installed, signed-in Droid CLI. Script permission compatibility has been validated with Droid 0.244.0, 0.245.0, and 0.249.0 using Factory SDK 0.9.1. The current plugin version is 0.3.0.
+本地维护版为 0.3.1-local.1，使用 Factory SDK 0.11.0，要求 Node.js 22 或更新版本、Paseo 0.11.4 或更新版本，以及已安装并登录的 Droid CLI。升级已在 macOS、Paseo 0.20.2 和 Droid 1.30.0 上验证旧会话加载；上游此前使用 SDK 0.9.1 验证的其他平台结果仅作历史记录。
 
 Install the reviewed version from Paseo's plugin registry:
 
@@ -25,20 +25,56 @@ The plugin is listed in Paseo's official registry. Registry installations use an
 For local development:
 
 ```sh
-npm ci
+npm ci --ignore-scripts
+npm run build
 npm run typecheck
 npm test
-paseo plugin install /absolute/path/to/paseo_droid_plugin
-paseo plugin ls droid-native
+paseo plugin install /absolute/path/to/paseo-droid-multi
+paseo plugin ls droid-multi
 ```
 
 If `paseo` is not on your PATH, the macOS Desktop app bundles it at `/Applications/Paseo.app/Contents/Resources/bin/paseo`.
 
-Create an agent and select **Droid Native**. The existing `factory-droid` ACP provider can coexist with this plugin. Ask is the default mode; Spec requests a proposal first, and Auto low, medium, and high map to Droid's native autonomy levels. Droid supplies the available models and reasoning choices.
+Create an agent and select **Droid Multi**. The existing `factory-droid` ACP provider can coexist with this plugin. Ask is the default mode; Spec requests a proposal first, and Auto low, medium, and high map to Droid's native autonomy levels. Droid supplies the available models and reasoning choices.
 
-Version 0.2.5 standardized the display name as Droid Native. The plugin/provider ID remains `droid-native`, and the registry ID remains `sunnypsk/droid`, preserving existing settings and conversations.
+This fork uses plugin/provider ID `droid-multi`; it is not published to the Paseo registry.
 
-After editing, run typecheck and load the changes with `paseo plugin reload droid-native`. Reload closes existing Droid Native provider connections: first check all affected agents and wait until no turn or approval is pending. A daemon restart is not required.
+After editing, run typecheck and load the changes with `paseo plugin reload droid-multi`. Reload closes existing Droid Multi provider connections: first check all affected agents and wait until no turn or approval is pending. A daemon restart is not required.
+
+## Droid Multi（二开维护版）
+
+这是基于上游 `sunnypsk/paseo-droid-plugin` 0.3.0（提交 `84db11a`）的独立二开版本，与官方 Droid Native 区分如下：
+
+| 项目 | 值 |
+| --- | --- |
+| manifest / 运行时插件 ID | `droid-multi` |
+| provider ID | `droid-multi`，Agent 选择器显示 **Droid Multi** |
+| 状态目录 | `$PASEO_HOME/plugin-state/droid-multi/v2/` |
+
+官方插件的 provider ID 是 `droid-native`，两者可同时启用。官方版创建的会话仍归官方插件，本插件不会读取或迁移它们。
+
+SDK 及其 Zod 3 由 `npm run build` 独立打包到 `server/droid-sdk.cjs`（不提交 Git），避免 Paseo 把它替换成宿主 Zod 4。构建脚本还会在产物中补一个兜底 `__dirname`：Paseo 对插件包做间接 eval，没有该变量，而 libsodium 会无保护地读取它。SDK 升到 0.11.0，使含 `apiProvider=databricks` 历史消息的会话可以恢复；SDK 0.12 的 `/exec` 是已弃用的 0.11 兼容层，后续迁移新的 daemon 接口应单独实施。
+
+安装（以目录方式登记）：
+
+```sh
+npm ci --ignore-scripts
+npm run build
+paseo plugin install /absolute/path/to/paseo-droid-multi
+```
+
+后续修改后验证并加载：
+
+```sh
+npm run build && npm run typecheck && npm test
+paseo plugin reload droid-multi
+```
+
+重载会断开现有 Droid 连接，先确认没有运行中的任务或待处理审批。
+
+SDK 异常会保留错误码和请求 ID；脱敏后的具体原因写入插件日志。
+
+后续计划：同一插件注册多个 provider（例如不同 `FACTORY_API_KEY` 的账号），每个 provider 在 `~/.paseo/config.json` 的 `agents.providers.<id>.env` 中单独配置。尚未实现。
 
 ## Capabilities
 
@@ -93,7 +129,7 @@ The plugin observes native notifications for the entire session, including auton
 
 ## Local timeline storage
 
-Persistence v2 transfers a short reference containing only the native session ID, working directory, and `snapshotKey`. Complete timeline rows remain on the daemon under `$PASEO_HOME/plugin-state/droid-native/v2/` (`~/.paseo` when `PASEO_HOME` is unset). Unchanged rows are reused by content hash; manifests and row files are immutable. A small atomically replaced head makes the reference stable so a foreground handle cached by Paseo 0.11.4 also restores later observed background checkpoints. The reference is a pointer to the latest committed state, not a point-in-time export.
+Persistence v2 transfers a short reference containing only the native session ID, working directory, and `snapshotKey`. Complete timeline rows remain on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/` (`~/.paseo` when `PASEO_HOME` is unset). Unchanged rows are reused by content hash; manifests and row files are immutable. A small atomically replaced head makes the reference stable so a foreground handle cached by Paseo 0.11.4 also restores later observed background checkpoints. The reference is a pointer to the latest committed state, not a point-in-time export.
 
 Writes happen at checkpoints, not on every text delta. Files are private to the daemon user, and a new reference/head is committed only after its rows and manifest are written. A failed write retains the prior reference and produces a warning without turning completed model work into a failure. A missing, damaged, or identity-mismatched snapshot produces an explicit restore error instead of silently opening an empty conversation. Storage files are not automatically deleted.
 
@@ -139,9 +175,9 @@ Explicit API-key, airgap, and custom-backend configurations do not fall back to 
 
 Enable **Enable Paseo tools** under Settings → your host → Agents, then create or reload the agent. The host injects agent-scoped Paseo MCP configuration automatically; no separate plugin feature or manual `mcpServers.paseo` override is needed. The Paseo skill supplies optional workflow guidance and is not required to enable the tools. See [Paseo orchestration](https://paseo.sh/docs/orchestration).
 
-Codex can use Paseo `create_agent` to launch `droid-native/<model>`. Droid can use the same tool to launch `codex/<model>` and follow up with `send_agent_prompt`. Keep `notifyOnFinish:true` to receive automatic child-completion notifications without polling. Native Ask/Auto modes continue to determine which actions require approval.
+Codex can use Paseo `create_agent` to launch `droid-multi/<model>`. Droid can use the same tool to launch `codex/<model>` and follow up with `send_agent_prompt`. Keep `notifyOnFinish:true` to receive automatic child-completion notifications without polling. Native Ask/Auto modes continue to determine which actions require approval.
 
-Droid may call tools through Script. SDK 0.9.1 does not include that permission schema, so a separate compatibility layer displays the complete script and every call's parameters with allow-once and cancel choices. Requests supported by the SDK pass through unchanged. Compatibility accepts native protocols `1.269.0`, `1.272.0`, and `1.275.0`, SDK protocol `1.201.1`, and API `1.0.0`; each response preserves its request's native protocol. Unknown versions and formats are rejected. Revalidate after CLI or SDK upgrades.
+Droid 可以通过 Script 调用工具。本地版继续完整展示原始脚本、每次调用及参数，仅提供一次允许或取消。兼容层固定 SDK 协议 `1.332.0`、API `1.0.0`，接受已覆盖测试的原生协议 `1.269.0`、`1.272.0`、`1.275.0` 和 `1.436.0`，并以请求原协议回复。新增协议的审批验证使用合成请求；未执行当前 CLI 的真实工具审批。其他 SDK 支持的权限沿用 SDK 路径。
 
 ## Source layout
 

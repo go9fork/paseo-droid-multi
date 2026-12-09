@@ -1,4 +1,4 @@
-import type { StringFramedDroidClientTransport } from "@factory/droid-sdk/node";
+import type { StringFramedDroidClientTransport } from "./droid-sdk.cjs";
 import { spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";

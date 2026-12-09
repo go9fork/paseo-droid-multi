@@ -3,13 +3,14 @@ import {
   createSession,
   resumeSession,
   listModels,
+  withJsonRpcCodec,
   COMPACTION_TIMEOUT,
   SessionReplacementError,
   TimeoutError as DroidTimeoutError,
   type DroidSession,
   type DroidMcpServerConfig,
   type GetContextStatsResult,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import { execCommand } from "@getpaseo/plugin/server";
 import {
   negotiateProviderCapabilities,
@@ -38,6 +39,8 @@ import { createSteeringTransport, SteeringRejectedError } from "./steering";
 import { createPermissionCompatibilityTransport } from "./permission-compatibility";
 import { updateSessionSettings, DroidSettingsTimeoutError } from "./settings";
 import { TimelinePersistence } from "./persistence";
+import { droidErrorMessage } from "./errors";
+import { PROVIDER_ID, PROVIDER_LABEL } from "./identity";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { observeSession, type NativeUpdate, type NativeCompletion } from "./session-events";
 import {
@@ -57,6 +60,7 @@ export interface DroidDependencies {
   resumeSession: typeof resumeSession;
   listModels: typeof listModels;
   transport: typeof createDroidTransport;
+  codec?: typeof withJsonRpcCodec;
   steering?: typeof createSteeringTransport;
   preparePrompt?: typeof preparePrompt;
   /** Telemetry must never close a healthy session when a stats RPC stalls. */
@@ -75,8 +79,8 @@ const defaults: DroidDependencies = { createSession, resumeSession, listModels, 
 
 export function createDroidProvider(deps: DroidDependencies = defaults): ProviderRegistration {
   return {
-    id: "droid-native",
-    label: "Droid Native",
+    id: PROVIDER_ID,
+    label: PROVIDER_LABEL,
     description: "Factory Droid through its direct SDK protocol",
     icon: "icon.svg",
     command: ["droid"],
@@ -170,6 +174,7 @@ interface Slot {
 }
 
 function connection(launch: ProviderLaunch, capabilities: readonly string[], deps: DroidDependencies, commandsRequested: boolean): ProviderConnection {
+  const codec = deps.codec ?? withJsonRpcCodec;
   const sessions = new Map<string, Slot>();
   const listeners = new Set<(event: ProviderEvent) => void>();
   // Coalesce overlapping discoveries only. Completed catalogs must not make a
@@ -424,7 +429,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         const transport = await deps.transport(launch, { cwd, env });
         catalogTransports.add(transport);
         if (closed) { await transport.close(); catalogTransports.delete(transport); throw new Error("Droid connection is closed"); }
-        try { return presentCatalog(await withDroidDeadline(transport, () => deps.listModels({ transport }))); }
+        try { return presentCatalog(await withDroidDeadline(transport, () => deps.listModels({ transport: codec(transport) }))); }
         finally { await transport.close(); catalogTransports.delete(transport); }
       })();
       catalogs.set(key, pending);
@@ -518,7 +523,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         slot.transport = slot.commands.transport;
       }
       const runtime = {
-        transport: slot.transport,
+        transport: codec(slot.transport),
         abortSignal: slot.lifetime.signal,
         permissionHandler: slot.permissions.permissionHandler,
         askUserHandler: slot.permissions.askUserHandler,
@@ -553,7 +558,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         if (commandsRequested && !capabilities.includes("prompt.command")) emit({
           type: "session.notice", sessionId: slot.id, notice: { id: "droid-commands-version", severity: "info",
             title: "Native commands require Droid 0.249.0 or later",
-            description: "Update Droid, then reload the Droid Native plugin to enable slash commands. Existing message and steering features remain available." },
+            description: "Update Droid, then reload the Droid Multi plugin to enable slash commands. Existing message and steering features remain available." },
         });
         if (slot.saveWarning) persistenceWarning(slot);
         scheduleUsageReplays(slot);
@@ -882,7 +887,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
   };
 }
 
-function message(error: unknown): string { return error instanceof Error ? error.message : "Droid operation failed"; }
+function message(error: unknown): string { return droidErrorMessage(error); }
 
 async function droidVersion(launch: ProviderLaunch): Promise<string> {
   return (await execCommand(launch.command, [...launch.args, "--version"], { env: launch.env, timeout: 5000, maxBuffer: 8192 })).stdout;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AutonomyLevel, DroidInteractionMode, ReasoningEffort, type ModelInfo, type SessionSettings } from "@factory/droid-sdk/node";
+import { AutonomyLevel, DroidInteractionMode, ReasoningEffort, type ModelInfo, type SessionSettings } from "./droid-sdk.cjs";
 import { configState, presentCatalog, sessionModes } from "./catalog";
 
 function model(tokenMultiplier?: number, displayName = "GPT-6.1 Sol"): ModelInfo {

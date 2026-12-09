@@ -1,3 +1,20 @@
+# 本地维护版验证（2026-12-09）
+
+- 版本：插件 0.3.1-local.1，SDK 0.11.0；Paseo 0.20.2，macOS，Droid CLI 1.30.0。
+- 新增 databricks 既有消息恢复测试；旧 SDK 0.9.1 失败，升级及编码层适配后通过。
+- `npm run typecheck` 通过；`npm test` 最终全部 202 项通过。覆盖恢复、传输关闭、审批、后台回合、持久化、命令、附件和额度适配器。
+- 使用升级后的正式 SDK 对本机两条旧会话仅执行加载和关闭，均成功；各自 JSONL 和 settings.json 的 SHA256 前后相同。
+- Script 合成请求覆盖原生协议 1.436.0，继续拒绝未知字段、未知协议、嵌套 Script 和 recommend_mission；完整人工审批及取消回归通过。
+- 错误日志测试验证保留具体校验原因、错误码和请求 ID，并清除凭据金丝雀。
+- 既有 usage 定时测试在磁盘耗时下出现两次时序失败，已改用受控 setTimeout 时钟；最后完整 202 项测试通过。
+- 新增 SDK 独立打包步骤，隔离 SDK 的 Zod 3 与 Paseo 的 Zod 4；对应加载模拟测试通过。
+- 真实 Paseo 启用仍失败：libsodium 初始化访问了宿主未提供的 `__dirname`，插件进程退出。当前模拟测试提供了 CommonJS 文件全局变量，未覆盖此差异；不得将 202 项测试通过解释为宿主验收通过。
+- 当前官方插件已恢复 running，本地维护版 disabled；本机插件配置、旧 Agent 记录和时间线已在首次切换前备份。
+- 已按用户 AGENTS.md 的两次失败停止规则暂停后续启用。下一步需要覆盖真实宿主限制并适配 SDK 依赖，随后才能验收旧 Agent 恢复。
+- 未发送新的模型消息；未在本地版内恢复旧 Agent；未执行当前 CLI 的真实工具审批、手机端接续和完整退出 Paseo 后的界面恢复。
+
+以下为上游历史验证记录，不代表本地维护版在其他环境中重新执行过验证。
+
 # Droid Native verification record
 
 Initial validation: 2026-10-17. Environment: macOS, local Desktop-managed Paseo 0.11.4, Droid 0.244.0, and Factory SDK 0.9.1. Later release checks are dated separately below.
@@ -201,3 +218,13 @@ The earlier independent Chrome client at `app.paseo.sh` timed out connecting dir
 MCP injection and tool-policy mapping are implemented, with exact preapproval covered by automated tests. Real Paseo create/send/automatic-notification orchestration was verified in both directions. Other external MCP services were not individually tested.
 
 Earlier test agents remain in the same workspace for manual inspection. Test files and raw evidence remain in Git-ignored `.test-output/`.
+
+## 本地维护版：真实宿主验证（2026-12-09，Paseo 0.20.2）
+
+- 宿主把 `index.server.ts` 编译为 CJS 并用间接 eval 执行，没有 `__dirname`；SDK 内的 libsodium 会无保护读取它。`scripts/build-sdk.mjs` 在 `"use strict"` 之后补兜底 `__dirname`；`server/sdk-host.test.ts` 按宿主选项回归，修复前复现同一错误，修复后通过。
+- 改名为 `droid-multi`：manifest/运行时插件 ID、provider ID、显示名 Droid Multi、状态目录 `plugin-state/droid-multi/v2`、usage source ID `droid-multi-quota`。仓库目录改为 `paseo-droid-multi`。`server/identity.test.ts` 防止与官方 ID 冲突。
+- 首次并存时官方版因重复 usage source `factory-quota` 启动失败，已通过改 usage source ID 修复。
+- 真实宿主：`droid-multi` 与官方 `droid-native` 同时 running，两个 provider 均 available，`paseo provider models droid-multi` 返回模型列表（未发送模型消息）。
+- 测试：`npm run typecheck` 通过，204 项测试全部通过。
+- 两条旧测试 Agent 仍属 `droid-native`，原生会话文件哈希不变；它们没有迁移到 `droid-multi`。
+- 未验证：用 `droid-multi` 创建新 Agent 并发送真实模型消息；手机端；完整退出重启桌面应用后的恢复；多账号（尚未实现）。

@@ -1,14 +1,14 @@
-# Droid Native
+# Droid Multi
 
-Connect the local Factory Droid CLI to Paseo's agent selector, conversation timeline, and permission cards. Droid Native uses Factory's official TypeScript SDK with a direct JSON-RPC transport and reuses your existing Droid CLI login.
+Connect the local Factory Droid CLI to Paseo's agent selector, conversation timeline, and permission cards. Droid Multi uses Factory's official TypeScript SDK with a direct JSON-RPC transport and reuses your existing Droid CLI login.
 
-Requires Paseo 0.11.4 or later and an installed, signed-in Droid CLI. Script permission compatibility has been validated with Droid 0.244.0, 0.245.0, and 0.249.0 using Factory SDK 0.9.1. Validation covers macOS and Windows. Droid must be executable on the daemon host; use `agents.providers.droid-native.command` to configure its binary path when needed.
+本地维护版 0.3.1-local.1 使用 Factory SDK 0.11.0，要求 Paseo 0.11.4 或更新版本及已登录的 Droid CLI。在 macOS、Paseo 0.20.2、Droid 1.30.0 上验证了两条含 databricks 历史消息的既有会话加载。此本地维护版尚未验证其他平台；上游旧版验证记录保留在 VERIFICATION.md。
 
 Choose a model, reasoning effort, and Ask, Spec, or Auto mode. The plugin streams replies, thinking, and tool status, and presents tool approvals and AskUser questions in Paseo. MCP servers supplied by Paseo are passed to Droid.
 
 With Droid 0.249.0 or later, type `/` in an idle session to choose `/compact`, `/context`, `/limits`, native custom commands, or enabled user-invocable skills. Custom Markdown and executable commands retain Droid CLI behavior. Context and quota commands are read-only; compaction summarizes native context and preserves the Paseo timeline. Model and permission settings remain available in Paseo's existing controls.
 
-Droid stores its native conversation context locally. Timeline rows and task state are saved on the daemon under `$PASEO_HOME/plugin-state/droid-native/v2/`; Paseo retains a short reference for reopening and replay. Existing inline snapshots remain readable. Back up this state directory with Paseo's agent records; older plugin versions cannot read the new references. Prompts, tool results, attachments, and MCP data are processed according to your existing Droid, Factory, and MCP settings; local session storage does not mean all data stays on the host. The plugin does not create an API-key file.
+Droid stores its native conversation context locally. Timeline rows and task state are saved on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/`; Paseo retains a short reference for reopening and replay. Existing inline snapshots remain readable. Back up this state directory with Paseo's agent records; older plugin versions cannot read the new references. Prompts, tool results, attachments, and MCP data are processed according to your existing Droid, Factory, and MCP settings; local session storage does not mean all data stays on the host. The plugin does not create an API-key file.
 
 Active-turn steering delivers a new instruction at the next model-turn boundary while the current tool finishes. Images, PDFs, and UTF-8 text use native inputs; other attachments are passed as local file references. Each message supports up to 20 attachments and up to 16 MiB of native input.
 

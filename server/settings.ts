@@ -1,4 +1,4 @@
-import type { DroidSession, StringFramedDroidClientTransport } from "@factory/droid-sdk/node";
+import type { DroidSession, StringFramedDroidClientTransport } from "./droid-sdk.cjs";
 import type { ProviderConfigChanges } from "@getpaseo/plugin/server/provider";
 import { modeSettings, reasoning, sessionModes } from "./catalog";
 

@@ -4,12 +4,10 @@ import {
   ToolConfirmationType,
   type AskUserRequestParams,
   type AskUserResult,
-  type ClientAskUserHandler,
-  type ClientPermissionHandler,
   type RequestPermissionHandlerResult,
   type RequestPermissionRequestParams,
   type ToolConfirmationDetails,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import type {
   ProviderEvent,
   ProviderPermissionAction,
@@ -148,7 +146,7 @@ export class Permissions {
     private readonly toolPolicy?: ProviderToolPolicy,
   ) {}
 
-  readonly permissionHandler: ClientPermissionHandler = async (params) => {
+  readonly permissionHandler = async (params: RequestPermissionRequestParams): Promise<RequestPermissionHandlerResult> => {
     this.assertOpen();
     const once = params.options.find((option) => option.value === ToolConfirmationOutcome.ProceedOnce);
     // Never infer an MCP identity from a display name, namespace, or tool input.
@@ -302,7 +300,7 @@ export class Permissions {
     });
   }
 
-  readonly askUserHandler: ClientAskUserHandler = async (params) => {
+  readonly askUserHandler = async (params: AskUserRequestParams): Promise<AskUserResult> => {
     this.assertOpen();
     const headers = new Set<string>();
     const questions = params.questions.map((question, position) => {

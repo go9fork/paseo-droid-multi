@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, resolve } from "node:path";
-import type { MessageOptions } from "@factory/droid-sdk/node";
+import type { MessageOptions } from "./droid-sdk.cjs";
 import type { ProviderContent, ProviderPrompt } from "@getpaseo/plugin/server/provider";
 
 const MIB = 1024 * 1024;

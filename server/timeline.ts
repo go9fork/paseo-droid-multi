@@ -1,4 +1,4 @@
-import type { DroidMessage, FactoryDroidMessage } from "@factory/droid-sdk";
+import type { DroidMessage, FactoryDroidMessage } from "./droid-sdk.cjs";
 import type { ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 import { detailForTool, toolResultText, previewToolText, todoUpdateForTool } from "./tool-presentation";
 

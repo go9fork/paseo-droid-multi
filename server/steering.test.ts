@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DocumentSourceSchema, FACTORY_PROTOCOL_VERSION, type StringFramedDroidClientTransport } from "@factory/droid-sdk/node";
+import { DocumentSourceSchema, FACTORY_PROTOCOL_VERSION, type StringFramedDroidClientTransport } from "./droid-sdk.cjs";
 import { createSteeringTransport, SteeringRejectedError } from "./steering";
 
 function fake() {

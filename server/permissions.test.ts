@@ -6,7 +6,7 @@ import {
   ToolConfirmationType as Confirmation,
   type RequestPermissionRequestParams,
   type ToolConfirmationDetails,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import type { ProviderEvent, ProviderPermissionRequest } from "@getpaseo/plugin/server/provider";
 import { Permissions } from "./permissions";
 import { scriptPermissionParamsSchema, type ScriptPermissionParams } from "./permission-compatibility";

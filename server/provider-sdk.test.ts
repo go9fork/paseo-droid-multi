@@ -4,11 +4,25 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSession, resumeSession, listModels } from "@factory/droid-sdk/node";
+import { createSession, resumeSession, listModels, withJsonRpcCodec } from "./droid-sdk.cjs";
 import { ProviderEventSchema, type ProviderEvent } from "@getpaseo/plugin/server/provider";
 import { createDroidProvider, supported } from "./provider";
 import { createDroidTransport } from "./transport";
 import { FileSnapshotStore } from "./snapshot-store";
+
+test("真实 SDK 可恢复含 databricks 历史消息的会话", async () => {
+  const transport = await createDroidTransport({
+    command: process.execPath,
+    args: [fileURLToPath(new URL("./fixtures/fake-droid.mjs", import.meta.url))],
+    env: { DROID_FAKE_DATABRICKS_HISTORY: "1" },
+  });
+  try {
+    const session = await resumeSession("11111111-1111-4111-8111-111111111111", { transport: withJsonRpcCodec(transport) });
+    assert.equal(session.id, "11111111-1111-4111-8111-111111111111");
+    assert.equal(session.settings.modelId, "test-model");
+    await session.close();
+  } finally { await transport.close(); }
+});
 
 test("real SDK and process transport retain notifications after the first stream ends", async () => {
   const directory = await mkdtemp(join(tmpdir(), "droid-real-sdk-"));

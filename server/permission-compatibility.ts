@@ -15,10 +15,9 @@ import {
   type ToolConfirmationDetails,
   type ToolConfirmationInfo,
   type TraceContextMeta,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 
-// The SDK uses Zod 3. Validate its existing types without mixing Zod versions,
-// and reject fields its strip-mode schemas would otherwise silently discard.
+// SDK 使用 Zod 3；保留字段检查，并在 Script 审批边界拒绝未审阅字段。
 function sdkValue<T>(schema: { safeParse(value: unknown): { success: false } | { success: true; data: T } }) {
   return z.custom<T>((value) => {
     const parsed = schema.safeParse(value);
@@ -36,6 +35,15 @@ function retainsFields(input: unknown, parsed: unknown): boolean {
   return true;
 }
 
+const scriptCallConfirmations = ToolConfirmationDetailsSchema.options.map((schema) => schema.strict());
+const scriptCallConfirmationSchema = z.custom<ToolConfirmationDetails>((value) => {
+  if (!isRecord(value) || value.type === "script" || value.type === "recommend_mission") return false;
+  return scriptCallConfirmations.some((schema) => {
+    const parsed = schema.safeParse(value);
+    return parsed.success && retainsFields(value, parsed.data);
+  });
+});
+
 const scriptConfirmationDetailsSchema = z.strictObject({
   type: z.literal("script"),
   impactLevel: z.string(),
@@ -44,9 +52,8 @@ const scriptConfirmationDetailsSchema = z.strictObject({
     line: z.number().int().nonnegative(),
     column: z.number().int().nonnegative(),
     toolInput: z.record(z.string(), z.json()),
-    // Deliberately nonrecursive. New native recommend_mission confirmations
-    // are outside this compatibility bridge and must receive no approval.
-    confirmation: sdkValue<ToolConfirmationDetails>(ToolConfirmationDetailsSchema),
+    // 保持非递归审批；嵌套 Script 和 recommend_mission 仍需单独适配。
+    confirmation: scriptCallConfirmationSchema,
     alwaysAsk: z.boolean().optional(),
   })).min(1),
 });
@@ -54,7 +61,7 @@ const scriptConfirmationDetailsSchema = z.strictObject({
 export type ScriptConfirmationDetails = z.infer<typeof scriptConfirmationDetailsSchema>;
 
 const scriptToolConfirmationInfoSchema = z.strictObject({
-  toolUse: sdkValue<ToolConfirmationInfo["toolUse"]>(ToolUseSchema),
+  toolUse: sdkValue<ToolConfirmationInfo["toolUse"]>(ToolUseSchema.strict()),
   confirmationType: z.literal("script"),
   details: scriptConfirmationDetailsSchema,
 });
@@ -65,7 +72,8 @@ export type ScriptPermissionToolUse = ToolConfirmationInfo | ScriptToolConfirmat
 export const scriptPermissionParamsSchema = z.strictObject({
   toolUses: z.array(z.union([
     scriptToolConfirmationInfoSchema,
-    sdkValue<ToolConfirmationInfo>(ToolConfirmationInfoSchema),
+    sdkValue<ToolConfirmationInfo>(ToolConfirmationInfoSchema.strict()).refine((value) =>
+      value.details.type !== "script" && value.confirmationType !== "script"),
   ])).min(1),
   options: z.array(z.strictObject({
     label: z.string(), value: z.enum(ToolConfirmationOutcome),
@@ -85,8 +93,8 @@ export type ScriptPermissionHandler = (params: ScriptPermissionParams) => Reques
 // The receiving SDK and the sending CLI expose different protocol revisions.
 // Pin both independently; accepting every future native revision would hide
 // another potentially incompatible permission shape.
-const SCRIPT_COMPAT_SDK_PROTOCOL_VERSION = "1.201.1";
-const SCRIPT_COMPAT_NATIVE_PROTOCOL_VERSIONS = ["1.269.0", "1.272.0", "1.275.0"] as const;
+const SCRIPT_COMPAT_SDK_PROTOCOL_VERSION = "1.332.0";
+const SCRIPT_COMPAT_NATIVE_PROTOCOL_VERSIONS = ["1.269.0", "1.272.0", "1.275.0", "1.436.0"] as const;
 const SCRIPT_COMPAT_API_VERSION = "1.0.0";
 const scriptPermissionRequestSchema = z.strictObject({
   jsonrpc: z.literal("2.0"),
@@ -114,11 +122,7 @@ const MAX_STARTUP_BYTES = 32 * 1024 * 1024;
 const MAX_OWNED_IDS = 4096;
 const MAX_PENDING = 128;
 
-/**
- * Narrow wire compatibility for native Droid 0.244/0.245/0.249 Script confirmations absent
- * from SDK 0.9.1. Existing SDK requests retain their original bytes and handler.
- * Script requests always require a separate explicit Once/Cancel decision.
- */
+/** Script 请求始终使用完整的人工 Once/Cancel 审批，其他权限保留 SDK 处理路径。 */
 export function createPermissionCompatibilityTransport(
   base: StringFramedDroidClientTransport,
   handler: ScriptPermissionHandler,
@@ -258,8 +262,10 @@ export function createPermissionCompatibilityTransport(
       }
       return;
     }
-    // Do not normalize, intercept, or constrain SDK-supported permissions.
-    if (RequestPermissionRequestSchema.safeParse(request).success) {
+    // Script 继续使用完整人工审批；其他 SDK 支持的权限保持原有协议路径。
+    const scriptBatch = isRecord(request.params) && Array.isArray(request.params.toolUses) &&
+      request.params.toolUses.some((item) => isRecord(item) && isRecord(item.details) && item.details.type === "script");
+    if (!scriptBatch && RequestPermissionRequestSchema.safeParse(request).success) {
       forward(frame); return;
     }
     if (seen.size >= MAX_OWNED_IDS || pending.size >= MAX_PENDING) {

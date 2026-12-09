@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { hashAccountKey, unavailable, type UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
+import { PROVIDER_ID } from "./identity";
 import { parseFactoryQuota } from "./quota";
 import { readWindowsKeyringKey } from "./windows-keyring";
 
@@ -87,9 +88,9 @@ export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies
   }
 
   return {
-    id: "factory-quota", label: "Factory", icon: "icon.svg", input: inputSchema,
+    id: `${PROVIDER_ID}-quota`, label: "Factory (Droid Multi)", icon: "icon.svg", input: inputSchema,
     async discover(scope) {
-      if (scope.kind === "session" && scope.provider !== "droid-native") return [];
+      if (scope.kind === "session" && scope.provider !== PROVIDER_ID) return [];
       const input = locator(scope.kind === "global" ? deps.env : scope.env, scope.kind === "global");
       if (!input || !await hasStore(input)) return [];
       let identity = `store:${input.directory}`;

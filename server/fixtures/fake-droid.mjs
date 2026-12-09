@@ -31,7 +31,10 @@ input.on("line", (line) => {
       break;
     case "droid.load_session":
       sessionId = request.params.sessionId;
-      reply({ session: { messages: [] }, settings, cwd: process.cwd() });
+      reply({ session: { messages: process.env.DROID_FAKE_DATABRICKS_HISTORY === "1" ? [{
+        id: "synthetic-databricks-message", role: "assistant", createdAt: 1, updatedAt: 1,
+        content: [{ type: "text", text: "Synthetic saved reply" }], apiProvider: "databricks",
+      }] : [] }, settings, cwd: process.cwd() });
       break;
     case "droid.update_session_settings":
       Object.assign(settings, request.params);

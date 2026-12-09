@@ -21,3 +21,9 @@ credentials.*.json
 *.key
 *.p12
 *.pfx
+
+# SDK 与其 Zod 3 的可重建打包产物
+/server/droid-sdk.cjs
+
+# 本地临时资料与交接记录
+/tmp/

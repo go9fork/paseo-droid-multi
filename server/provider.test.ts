@@ -15,8 +15,6 @@ import {
   ToolConfirmationType,
   SessionNotificationPayloadSchema,
   type AskUserResult,
-  type ClientAskUserHandler,
-  type ClientPermissionHandler,
   type DroidSession,
   type MessageOptions,
   type GetContextStatsResult,
@@ -24,8 +22,8 @@ import {
   type ListSkillsResult,
   type CompactSessionRequestParams,
   type StringFramedDroidClientTransport,
-} from "@factory/droid-sdk/node";
-import type { DroidMessage } from "@factory/droid-sdk";
+} from "./droid-sdk.cjs";
+import type { DroidMessage } from "./droid-sdk.cjs";
 import {
   ProviderEventSchema,
   type ProviderEvent,
@@ -39,6 +37,7 @@ import { preparePrompt, type PreparedPrompt } from "./attachments";
 import { SteeringRejectedError, type SteeringOptions } from "./steering";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { type NativeCommand, type ContextBreakdown } from "./commands";
+import type { Permissions } from "./permissions";
 
 const cwd = "/tmp/droid-provider-tests";
 const nativeId = "68c0cb90-4209-49e2-a7e7-f1d4fc1e49fb";
@@ -69,7 +68,7 @@ class FakeTransport implements StringFramedDroidClientTransport {
 }
 
 type Script = (native: FakeNative, text: string) => AsyncGenerator<DroidMessage>;
-type NativeOptions = { transport: StringFramedDroidClientTransport; permissionHandler: ClientPermissionHandler; askUserHandler: ClientAskUserHandler };
+type NativeOptions = { transport: StringFramedDroidClientTransport; permissionHandler: Permissions["permissionHandler"]; askUserHandler: Permissions["askUserHandler"] };
 
 class FakeNative {
   id: string = nativeId;
@@ -233,6 +232,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
   const sends = new Map<string, Promise<void>>();
   const deps = {
     snapshotStore,
+    codec: (transport: StringFramedDroidClientTransport) => transport,
     version: async () => gates.version ?? "0.249.0",
     commands(transport: StringFramedDroidClientTransport) {
       return { transport, list: gates.commands ?? (async () => []), context: gates.contextBreakdown ?? (async () => ({
@@ -977,7 +977,9 @@ test("closing a session cancels an in-flight context wait and suppresses a late 
   } finally { pending.resolve(stats(4000, 200000)); await h.cleanup(); }
 });
 
-test("a late usage observer receives bounded cached startup snapshots without additional context RPCs", async () => {
+test("a late usage observer receives bounded cached startup snapshots without additional context RPCs", async (context) => {
+  // 原生调用和快照仍真实异步执行；仅控制回放时间，避免磁盘耗时消耗订阅窗口。
+  context.mock.timers.enable({ apis: ["setTimeout"] });
   const h = await setup(async function* () {
     yield { ...result(), tokenUsage: { inputTokens: 500, outputTokens: 90, cacheReadTokens: 400 } } as DroidMessage;
   }, { usageReplayDelaysMs: [25, 50, 75] });
@@ -990,7 +992,7 @@ test("a late usage observer receives bounded cached startup snapshots without ad
     // Simulate Paseo subscribing only after asynchronous registration, missing
     // both the native context response and the first turn's usage events.
     h.connection.onEvent((event) => { if (event.type === "session.usage") late.push(event); });
-    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    context.mock.timers.tick(100);
     assert.ok(late.length > 0 && late.length <= 3, "A late subscriber receives only the startup deliveries that remain");
     assert.equal(h.events.filter((event) => event.type === "session.usage" && event.turnId === undefined).length, 5,
       "Two context snapshots plus exactly three startup replays, independent of disk timing");

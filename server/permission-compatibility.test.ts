@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   DroidClient,
+  withJsonRpcCodec,
   FACTORY_PROTOCOL_VERSION,
   LEGACY_FACTORY_API_VERSION,
   RequestPermissionRequestSchema,
@@ -10,7 +11,7 @@ import {
   ToolConfirmationOutcome as Outcome,
   type RequestPermissionHandlerResult,
   type StringFramedDroidClientTransport,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import {
   createPermissionCompatibilityTransport,
   scriptPermissionParamsSchema,
@@ -116,7 +117,7 @@ test("SDK-supported requests and all unrelated frames keep their original bytes,
   await bridge.transport.close();
 });
 
-for (const protocol of ["1.269.0", "1.272.0", "1.275.0"]) {
+for (const protocol of ["1.269.0", "1.272.0", "1.275.0", "1.436.0"]) {
   test(`Script ${protocol} remains pending until explicit Once/Cancel and responds with the native ID and protocol`, async () => {
     for (const decision of [Outcome.ProceedOnce, Outcome.Cancel] as const) {
       const f = fake();
@@ -126,7 +127,7 @@ for (const protocol of ["1.269.0", "1.272.0", "1.275.0"]) {
       const forwarded: string[] = [];
       bridge.transport.onMessage((frame) => forwarded.push(frame));
       const input = request(`manual-${decision}`, protocol);
-      assert.equal(RequestPermissionRequestSchema.safeParse(input).success, false, "Fixture must reproduce SDK 0.9.1 incompatibility");
+      assert.equal(RequestPermissionRequestSchema.safeParse(input).success, true, "新版 SDK 能识别 Script，插件仍保留完整人工审批");
       f.receive(input);
       await tick();
       assert.deepEqual(received, input.params);
@@ -148,7 +149,7 @@ test("real Droid 0.249 Script fixture retains its full review content and native
   const input = JSON.parse(await readFile(new URL("./fixtures/droid-0.249-script-permission.json", import.meta.url), "utf8"));
   assert.equal(input.factoryProtocolVersion, "1.275.0");
   assert.equal(scriptPermissionParamsSchema.safeParse(input.params).success, true);
-  assert.equal(RequestPermissionRequestSchema.safeParse(input).success, false);
+  assert.equal(RequestPermissionRequestSchema.safeParse(input).success, true);
   const f = fake();
   let reviewed: ScriptPermissionParams | undefined;
   const bridge = createPermissionCompatibilityTransport(f.base, (params) => { reviewed = params; return Outcome.Cancel; });
@@ -386,7 +387,7 @@ test("actual SDK parser and real Permissions bridge route Script to a manual car
   const events: ProviderEvent[] = [];
   const permissions = new Permissions("paseo-session", (event) => events.push(event));
   const compatibility = createPermissionCompatibilityTransport(f.base, permissions.scriptPermissionHandler);
-  const client = new DroidClient({ transport: compatibility.transport });
+  const client = new DroidClient({ transport: withJsonRpcCodec(compatibility.transport) });
   let knownCalls = 0;
   client.setPermissionHandler(async () => { knownCalls++; return Outcome.ProceedOnce; });
   f.receive(request("native-script-id"));

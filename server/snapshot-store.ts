@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { PROVIDER_ID } from "./identity";
 import { ProviderEventSchema, type ProviderPersistence, type ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 
 const keySchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -26,7 +27,7 @@ function digest(text: string): string { return createHash("sha256").update(text)
 export class FileSnapshotStore implements SnapshotStore {
   private readonly encodedRows = new WeakMap<object, { key: string; text: string }>();
   private readonly written = new Set<string>();
-  constructor(readonly directory = join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-state", "droid-native", "v2")) {}
+  constructor(readonly directory = join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-state", PROVIDER_ID, "v2")) {}
 
   async load(value: ProviderPersistence): Promise<TimelineSnapshot> {
     if (value.version === 1) return this.validateRows(legacySchema.parse(value.data));

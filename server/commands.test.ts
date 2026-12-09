@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SkillInfoSchema, type StringFramedDroidClientTransport } from "@factory/droid-sdk/node";
+import { SkillInfoSchema, type StringFramedDroidClientTransport } from "./droid-sdk.cjs";
 import {
   createCommandTransport, presentCommands, selectedCommand, supportsCommands, formatContext, formatLimits, readSessionLimits,
 } from "./commands";

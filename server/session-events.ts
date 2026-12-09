@@ -3,8 +3,8 @@ import {
   convertNotificationToStreamMessage,
   type DroidSession,
   type SessionNotificationPayload,
-} from "@factory/droid-sdk/node";
-import type { DroidMessage } from "@factory/droid-sdk";
+} from "./droid-sdk.cjs";
+import type { DroidMessage } from "./droid-sdk.cjs";
 
 export type NativeCompletion = Extract<SessionNotificationPayload, { type: "agent_turn_completed" }>;
 export type NativeUpdate =

@@ -44,13 +44,13 @@ function fixture(env: Record<string, string> = { HOME: syntheticHome }, platform
 test("Usage discovery scopes the session login to its launch home and ignores other providers/API-key sessions", async () => {
   const f = fixture();
   assert.deepEqual(await f.source.discover({ kind: "session", provider: "codex", env: { HOME: syntheticHome } }), []);
-  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome, FACTORY_API_KEY: "different-account-secret" } }), []);
-  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-native", env: {} }), []);
-  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome, FACTORY_API_BASE_URL: "https://unrelated.invalid" } }), []);
-  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome, FACTORY_AIRGAP_ENABLED: "TRUE" } }), []);
+  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome, FACTORY_API_KEY: "different-account-secret" } }), []);
+  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-multi", env: {} }), []);
+  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome, FACTORY_API_BASE_URL: "https://unrelated.invalid" } }), []);
+  assert.deepEqual(await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome, FACTORY_AIRGAP_ENABLED: "TRUE" } }), []);
   assert.deepEqual(f.reads, []);
   const global = await f.source.discover({ kind: "global" });
-  const session = await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome } });
+  const session = await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome } });
   assert.equal(global.length, 1); assert.deepEqual(session, global);
   assert.match(global[0].key, /^[A-Za-z0-9._-]{1,128}$/);
   assert(!JSON.stringify(global).includes("synthetic-user"));
@@ -65,7 +65,7 @@ test("Windows encrypted file login supports global and session quota without Key
   f.stores.set(loginPath("auth.v2.file"), encrypted());
   f.stores.set(loginPath("auth.v2.key"), key.toString("base64"));
   const global = await f.source.discover({ kind: "global" });
-  const session = await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome } });
+  const session = await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome } });
   assert.equal(global.length, 1);
   assert.deepEqual(session, global);
   assert.deepEqual(global[0].input, { directory: factoryDirectory, development: false, disableKeyring: false });
@@ -83,7 +83,7 @@ test("Windows quota prefers the current keyring login over an expired file-store
   f.stores.set(loginPath("auth.v2.keyring"), encrypted(current));
   f.stores.set(loginPath("auth.v2.file"), encrypted(token("old-login", now / 1000 - 3600)));
   f.stores.set(loginPath("auth.v2.key"), key.toString("base64"));
-  const [account] = await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome } });
+  const [account] = await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome } });
   const report = await f.source.fetch(account.input);
   assert.equal(report.status, "available");
   assert.equal((f.requests[0].init?.headers as Record<string, string>).Authorization, `Bearer ${current}`);
@@ -155,7 +155,7 @@ test("Factory home override, development store and keyfile fallback follow nativ
   const directory = join(overrideHome, ".factory-dev");
   f.stores.set(join(directory, "auth.v2.file"), encrypted(token(), "eu"));
   f.stores.set(join(directory, "auth.v2.key"), key.toString("base64"));
-  const [account] = await f.source.discover({ kind: "session", provider: "droid-native", env: { HOME: syntheticHome, FACTORY_HOME_OVERRIDE: overrideHome, FACTORY_ENV: "development", FACTORY_DISABLE_KEYRING: "TRUE" } });
+  const [account] = await f.source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome, FACTORY_HOME_OVERRIDE: overrideHome, FACTORY_ENV: "development", FACTORY_DISABLE_KEYRING: "TRUE" } });
   assert(account);
   assert.equal((await f.source.fetch(account.input)).status, "available");
   assert.equal(f.requests[0].url, "https://api.eu.factory.ai/api/billing/limits");

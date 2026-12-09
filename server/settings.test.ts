@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   AutonomyLevel, DroidInteractionMode, ReasoningEffort,
   type DroidSessionUpdateSettingsOptions, type SessionSettings,
-} from "@factory/droid-sdk/node";
+} from "./droid-sdk.cjs";
 import type { ProviderConfigChanges } from "@getpaseo/plugin/server/provider";
 import { DroidSettingsTimeoutError, updateSessionSettings } from "./settings";
 
