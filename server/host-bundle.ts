@@ -58,9 +58,24 @@ process.on("unhandledRejection", (error) => failures.push(String(error?.stack ??
 const factory = globalThis.eval(readFileSync(process.argv[2], "utf8"));
 const setup = factory(runtimeRequire).default;
 if (typeof setup !== "function") throw new Error("Plugin server bundle must default export a function");
-const registered = [];
-const dispose = setup({ registerProvider: (p) => registered.push(p), registerUsageSource: (s) => registered.push(s) });
+const providers = new Map();
+const usageSources = new Map();
+// 校验规则与 Paseo 0.20.2 plugin-process.js 一致。
+const check = (kind, map, item) => {
+  const id = item.id.trim();
+  if (!/^[a-z][a-z0-9._-]*$/.test(id) || !item.label.trim()) throw new Error("Invalid " + kind + ": " + item.id);
+  if (map.has(id)) throw new Error("Duplicate " + kind + ": " + id);
+  map.set(id, item);
+};
+const dispose = setup({
+  registerProvider: (p) => check("plugin provider ID", providers, p),
+  registerUsageSource: (s) => check("usage source", usageSources, s),
+});
+if (typeof dispose !== "function") throw new Error("Plugin contribution must return a cleanup function");
 await new Promise((resolve) => setTimeout(resolve, 1500));
-if (typeof dispose === "function") dispose();
-console.log(JSON.stringify({ failures, registered: registered.length }));
+dispose();
+console.log(JSON.stringify({
+  failures, registered: providers.size + usageSources.size,
+  providers: [...providers.keys()], usageSources: [...usageSources.keys()],
+}));
 `;

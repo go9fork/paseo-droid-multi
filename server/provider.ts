@@ -40,7 +40,7 @@ import { createPermissionCompatibilityTransport } from "./permission-compatibili
 import { updateSessionSettings, DroidSettingsTimeoutError } from "./settings";
 import { TimelinePersistence } from "./persistence";
 import { droidErrorMessage } from "./errors";
-import { PROVIDER_ID, PROVIDER_LABEL } from "./identity";
+import { DEFAULT_ACCOUNT, snapshotDirectory, type DroidAccount } from "./accounts";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { observeSession, type NativeUpdate, type NativeCompletion } from "./session-events";
 import {
@@ -71,16 +71,16 @@ export interface DroidDependencies {
   snapshotStore?: SnapshotStore;
   version?: (launch: ProviderLaunch) => Promise<string | undefined>;
   commands?: typeof createCommandTransport;
-  limits?: typeof readSessionLimits;
+  limits?: (env: Readonly<Record<string, string>>, source: undefined, provider: string) => Promise<string>;
   commandTimeoutMs?: number;
   compactionTimeoutMs?: number;
 }
 const defaults: DroidDependencies = { createSession, resumeSession, listModels, transport: createDroidTransport };
 
-export function createDroidProvider(deps: DroidDependencies = defaults): ProviderRegistration {
+export function createDroidProvider(deps: DroidDependencies = defaults, account: DroidAccount = DEFAULT_ACCOUNT): ProviderRegistration {
   return {
-    id: PROVIDER_ID,
-    label: PROVIDER_LABEL,
+    id: account.id,
+    label: account.label,
     description: "Factory Droid through its direct SDK protocol",
     icon: "icon.svg",
     command: ["droid"],
@@ -108,7 +108,7 @@ export function createDroidProvider(deps: DroidDependencies = defaults): Provide
         } catch { /* Version discovery must not disable existing message sessions. */ }
       }
       return connection(request.launch, negotiateProviderCapabilities(request.capabilities,
-        commandsAvailable ? supported : supported.filter((value) => value !== "prompt.command")), deps, commandsRequested);
+        commandsAvailable ? supported : supported.filter((value) => value !== "prompt.command")), deps, commandsRequested, account);
     },
   };
 }
@@ -173,7 +173,7 @@ interface Slot {
   releaseEvents: () => void;
 }
 
-function connection(launch: ProviderLaunch, capabilities: readonly string[], deps: DroidDependencies, commandsRequested: boolean): ProviderConnection {
+function connection(launch: ProviderLaunch, capabilities: readonly string[], deps: DroidDependencies, commandsRequested: boolean, account: DroidAccount): ProviderConnection {
   const codec = deps.codec ?? withJsonRpcCodec;
   const sessions = new Map<string, Slot>();
   const listeners = new Set<(event: ProviderEvent) => void>();
@@ -181,7 +181,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
   // later session inherit an old model list or multiplier indefinitely.
   const catalogs = new Map<string, Promise<ProviderCatalog>>();
   const catalogTransports = new Set<Transport>();
-  const snapshotStore = deps.snapshotStore ?? new FileSnapshotStore();
+  const snapshotStore = deps.snapshotStore ?? new FileSnapshotStore(snapshotDirectory(account.id));
   let closed = false;
   function emit(event: ProviderEvent) {
     if (!closed) for (const listener of listeners) listener(event);
@@ -759,7 +759,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         text = formatContext(value);
         await refreshContext(slot);
       } else {
-        text = await commandWait(() => (deps.limits ?? readSessionLimits)({ ...launch.env, ...slot.config.env }),
+        text = await commandWait(() => (deps.limits ?? readSessionLimits)({ ...launch.env, ...slot.config.env }, undefined, account.id),
           controller.signal, deps.commandTimeoutMs ?? 15_000);
       }
       controller.signal.throwIfAborted();

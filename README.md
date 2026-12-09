@@ -74,7 +74,27 @@ paseo plugin reload droid-multi
 
 SDK 异常会保留错误码和请求 ID；脱敏后的具体原因写入插件日志。
 
-后续计划：同一插件注册多个 provider（例如不同 `FACTORY_API_KEY` 的账号），每个 provider 在 `~/.paseo/config.json` 的 `agents.providers.<id>.env` 中单独配置。尚未实现。
+### 多账号
+
+同一插件可注册多个 provider，每个对应一个 Droid 账号。Paseo 的 `extends` 不能克隆插件 provider，所以由插件在启动时读取 `$PASEO_HOME/config.json`（默认 `~/.paseo/config.json`），为每个形如 `droid-multi-<后缀>` 的键额外注册一个 provider：
+
+```json
+{
+  "agents": {
+    "providers": {
+      "droid-multi-a": { "label": "Droid 账号 A", "env": { "FACTORY_API_KEY": "fk-..." } },
+      "droid-multi-b": { "label": "Droid 账号 B", "env": { "FACTORY_API_KEY": "fk-..." } }
+    }
+  }
+}
+```
+
+- 后缀只能用小写字母、数字和连字符（宿主对可配置插件 provider ID 的限制）；`label` 可省略，默认是 `Droid Multi <后缀>`。原有的 `droid-multi` 始终存在，使用本机 `droid` 的登录。
+- 每个 provider 有独立的状态目录（`plugin-state/<provider-id>/v2/`）、额度源（`<provider-id>-quota`）和模型目录；会话 ID 只属于创建它的 provider。
+- **改完配置必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件时，新 provider 会出现，但宿主还没读到它的 `env`，会话会静默使用本机默认登录，用的是错误的账号。顺序正确时，无效的 key 会直接报认证失败，实测可以据此确认 `env` 生效。
+- 账号清单只在插件启动时读取；增删账号后要重载插件，重载前确认没有运行中的任务或待处理审批。
+- **API key 以明文保存在 `config.json` 中。** 请限制该文件权限，不要提交或分享它。插件只在启动时读取账号 ID 和标签，不保存、不记录 key。
+- 额度：配置了 `FACTORY_API_KEY` 的账号不会借用本机订阅登录显示额度，`/limits` 会提示不可用（API key 能否读取额度尚未验证）。想看额度的账号可改用独立登录目录：在 `env` 里设置 `FACTORY_HOME_OVERRIDE`，并用该目录登录一次 Droid（该路径尚未用真实第二账号验证）。
 
 ## Capabilities
 

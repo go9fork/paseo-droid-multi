@@ -228,3 +228,13 @@ Earlier test agents remain in the same workspace for manual inspection. Test fil
 - 测试：`npm run typecheck` 通过，204 项测试全部通过。
 - 两条旧测试 Agent 仍属 `droid-native`，原生会话文件哈希不变；它们没有迁移到 `droid-multi`。
 - 未验证：用 `droid-multi` 创建新 Agent 并发送真实模型消息；手机端；完整退出重启桌面应用后的恢复；多账号（尚未实现）。
+
+## 多账号 provider（2026-12-10，Paseo 0.20.2）
+
+- 实现：`server/accounts.ts` 在插件启动时同步读取 `config.json`，为每个 `droid-multi-<后缀>` 注册 provider 和 `<id>-quota` 额度源；`createDroidProvider`、`createDroidUsageSource`、`readSessionLimits`、状态目录都按账号参数化，默认参数保持原行为。宿主要求 `contribute` 同步返回清理函数，所以账号清单不能走异步的插件设置。
+- 测试：`npm run typecheck` 通过，全部测试通过（新增 accounts、multi-provider、按宿主校验规则注册、额度作用域、/limits 作用域；`sdk-host.test.ts` 的宿主评估器改为复用宿主的 ID 格式与重名校验）。
+- 真实宿主（用假 key，没有使用任何真实 key）：`paseo plugin reload droid-multi` 后 `droid-multi`、`droid-multi-a`、`droid-multi-b` 同时 `available`，三者的模型列表均可读取，`paseo usage` 只有一张 `droid-multi-quota` 卡片（额外账号不读取插件进程自己的登录，避免重复）。
+- 重要发现：只做 `paseo plugin reload` 时，宿主尚未读入新的 provider `env`，`droid-multi-a` 的会话用本机默认登录完成了一轮真实模型回复（"OK"），多轮续聊与 `plugin-state/droid-multi-a/v2` 状态目录都正常，但账号是错的。先 `paseo reload` 后，同一配置的会话立刻返回 Droid 的认证失败（错误码 -32001），证明 `FACTORY_API_KEY` 已传到 droid 进程。直接运行 `FACTORY_API_KEY=<假 key> droid exec` 得到同样的认证失败。
+- 会话作用域额度：`paseo usage --agent <id>` 对 `droid-multi-a` 的会话返回 `droid-multi-a-quota`，说明额度源按 provider 路由。
+- 测试后已删除测试 Agent、归档两个临时工作区，并把 `~/.paseo/config.json` 还原为原样（与测试前备份逐项一致，未改动 `droid-native` 及其旧 Agent）。
+- 未验证：用真实 API key 的两个账号并行收发消息；API key 账号的额度读取；`FACTORY_HOME_OVERRIDE` 登录目录方案；手机端；完整退出重启桌面应用后的恢复。

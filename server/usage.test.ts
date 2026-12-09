@@ -200,3 +200,24 @@ test("nullable native login metadata uses legacy region and separates default or
   const [second] = await f.source.discover({ kind: "global" });
   assert.notEqual(second.key, first.key);
 });
+
+test("账号额度源按自己的 provider 过滤，全局只读取显式配置了登录目录的账号", async () => {
+  const stores = new Map<string, string>([[loginPath("auth.v2.loginkeychain"), encrypted()]]);
+  const make = (account: Parameters<typeof createDroidUsageSource>[1], env: Record<string, string> = {}) => createDroidUsageSource({
+    env, home: () => resolve("/wrong-default"), platform: "darwin", now: () => now,
+    exists: async (path) => stores.has(path), readText: async (path) => stores.get(path)!,
+    keychainKey: async () => key.toString("base64"), keyringKey: async () => key.toString("base64"),
+    fetch: async () => new Response("{}", { status: 200 }),
+  }, account);
+  const account = { id: "droid-multi-a", label: "A" };
+  const source = make(account);
+  assert.equal(source.id, "droid-multi-a-quota");
+  assert.deepEqual(await source.discover({ kind: "session", provider: "droid-multi", env: { HOME: syntheticHome } }), []);
+  assert.equal((await source.discover({ kind: "session", provider: "droid-multi-a", env: { HOME: syntheticHome } })).length, 1);
+  // 没有 quotaEnv 的账号不在全局范围读取进程自己的登录，避免与默认源重复。
+  assert.deepEqual(await source.discover({ kind: "global" }), []);
+  const withHome = make({ ...account, quotaEnv: { FACTORY_HOME_OVERRIDE: syntheticHome } });
+  assert.equal((await withHome.discover({ kind: "global" })).length, 1);
+  // 默认源不接管账号会话。
+  assert.deepEqual(await make(undefined, { HOME: syntheticHome }).discover({ kind: "session", provider: "droid-multi-a", env: { HOME: syntheticHome } }), []);
+});

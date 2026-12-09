@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { hashAccountKey, unavailable, type UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
+import { DEFAULT_ACCOUNT, usageSourceId, type DroidAccount } from "./accounts";
 import { PROVIDER_ID } from "./identity";
 import { parseFactoryQuota } from "./quota";
 import { readWindowsKeyringKey } from "./windows-keyring";
@@ -47,8 +48,9 @@ const defaults: DroidUsageDependencies = {
 };
 
 /** Read-only adapter for the same login and endpoint used by Droid 0.244 /limits. */
-export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies> = {}): UsageSourceRegistration {
+export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies> = {}, account: DroidAccount = DEFAULT_ACCOUNT): UsageSourceRegistration {
   const deps = { ...defaults, ...overrides };
+  const isDefault = account.id === PROVIDER_ID;
 
   function locator(env: DroidUsageDependencies["env"], global: boolean): Locator | undefined {
     // A session using an explicit API key is a different login. Never fall
@@ -88,10 +90,13 @@ export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies
   }
 
   return {
-    id: `${PROVIDER_ID}-quota`, label: "Factory (Droid Multi)", icon: "icon.svg", input: inputSchema,
+    id: usageSourceId(account), label: `Factory (${account.label})`, icon: "icon.svg", input: inputSchema,
     async discover(scope) {
-      if (scope.kind === "session" && scope.provider !== PROVIDER_ID) return [];
-      const input = locator(scope.kind === "global" ? deps.env : scope.env, scope.kind === "global");
+      if (scope.kind === "session" && scope.provider !== account.id) return [];
+      // 额外账号不读取插件进程自己的登录，否则会与默认源重复显示同一份额度。
+      const globalEnv = isDefault ? deps.env : account.quotaEnv;
+      if (scope.kind === "global" && !globalEnv) return [];
+      const input = locator(scope.kind === "global" ? globalEnv! : scope.env, scope.kind === "global");
       if (!input || !await hasStore(input)) return [];
       let identity = `store:${input.directory}`;
       try {

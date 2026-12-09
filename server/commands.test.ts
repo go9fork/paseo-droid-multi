@@ -128,3 +128,14 @@ test("limits stays scoped to the launch's Windows home and does not fall back to
   };
   assert.match(await readSessionLimits({ USERPROFILE: "C:/isolated-user", FACTORY_API_KEY: "test-key" }, source), /unavailable/);
 });
+
+test("limits 以会话所属的 provider 作用域读取额度", async () => {
+  const seen: string[] = [];
+  const source = { id: "test", label: "Test", input: {} as never,
+    async discover(scope: { kind: string; provider?: string }) { seen.push(scope.provider ?? ""); return []; },
+    async fetch(): Promise<never> { throw new Error("Must not fetch another account"); },
+  };
+  await readSessionLimits({ FACTORY_API_KEY: "k" }, source, "droid-multi-a");
+  await readSessionLimits({ FACTORY_API_KEY: "k" }, source);
+  assert.deepEqual(seen, ["droid-multi-a", "droid-multi"]);
+});
