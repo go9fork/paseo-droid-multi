@@ -237,4 +237,6 @@ Earlier test agents remain in the same workspace for manual inspection. Test fil
 - 重要发现：只做 `paseo plugin reload` 时，宿主尚未读入新的 provider `env`，`droid-multi-a` 的会话用本机默认登录完成了一轮真实模型回复（"OK"），多轮续聊与 `plugin-state/droid-multi-a/v2` 状态目录都正常，但账号是错的。先 `paseo reload` 后，同一配置的会话立刻返回 Droid 的认证失败（错误码 -32001），证明 `FACTORY_API_KEY` 已传到 droid 进程。直接运行 `FACTORY_API_KEY=<假 key> droid exec` 得到同样的认证失败。
 - 会话作用域额度：`paseo usage --agent <id>` 对 `droid-multi-a` 的会话返回 `droid-multi-a-quota`，说明额度源按 provider 路由。
 - 测试后已删除测试 Agent、归档两个临时工作区，并把 `~/.paseo/config.json` 还原为原样（与测试前备份逐项一致，未改动 `droid-native` 及其旧 Agent）。
+- 默认账号改名：`config.json` 中 `"droid-multi": { "label": "Droid · 本机账号" }` 经 `paseo reload` 和插件重载后，`paseo provider ls` 与额度卡片都显示新名字；还原配置后恢复 `Droid Multi`。仅在命令行确认，桌面界面选择器未亲眼查看。
+- Paseo 0.20.2 的设置界面对 provider 只提供启用/禁用、模型、安装与诊断、删除，没有编辑 `env` 或显示名的入口（从随应用的前端包文案中确认，未逐页点开）。
 - 未验证：用真实 API key 的两个账号并行收发消息；API key 账号的额度读取；`FACTORY_HOME_OVERRIDE` 登录目录方案；手机端；完整退出重启桌面应用后的恢复。

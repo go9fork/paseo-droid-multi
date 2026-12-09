@@ -42,6 +42,8 @@ export function parseAccounts(configText: string | undefined): DroidAccount[] {
   try { providers = record(record(record(JSON.parse(configText))?.agents)?.providers); }
   catch { console.warn(`[${PROVIDER_ID}] 无法解析 Paseo 配置，仅注册默认 provider`); return accounts; }
   if (!providers) return accounts;
+  const defaultLabel = record(providers[PROVIDER_ID])?.label;
+  if (typeof defaultLabel === "string" && defaultLabel.trim()) accounts[0] = { id: PROVIDER_ID, label: defaultLabel.trim() };
   for (const id of Object.keys(providers).filter((key) => ACCOUNT_ID.test(key)).sort()) {
     const entry = record(providers[id]) ?? {};
     const env = record(entry.env) ?? {};

@@ -69,6 +69,15 @@ test("账号对象不保留 API key 等凭据，只保留额度读取需要的�
   assert.equal(none.quotaEnv, undefined);
 });
 
+test("默认 provider 的 label 可在 config.json 的 droid-multi 条目中自定义", () => {
+  const [base] = parseAccounts(config({ "droid-multi": { label: "  本机账号  " } }));
+  assert.equal(base.id, PROVIDER_ID);
+  assert.equal(base.label, "本机账号");
+  assert.deepEqual(parseAccounts(config({ "droid-multi": { label: "  " } }))[0], DEFAULT_ACCOUNT);
+  assert.deepEqual(parseAccounts(config({ "droid-multi": { env: { FACTORY_API_KEY: "x" } } }))[0], DEFAULT_ACCOUNT);
+  assert.equal(usageSourceId(base), "droid-multi-quota");
+});
+
 test("accountFor 对未知 provider 返回只含 ID 的账号，对默认 ID 返回默认账号", () => {
   assert.equal(accountFor(PROVIDER_ID), DEFAULT_ACCOUNT);
   assert.equal(accountFor("droid-multi-z").id, "droid-multi-z");

@@ -89,6 +89,7 @@ SDK 异常会保留错误码和请求 ID；脱敏后的具体原因写入插件�
 }
 ```
 
+- 默认账号也可改名，只写 `label`，不要写 `env`：`"droid-multi": { "label": "Droid · 本机账号" }`。选择器和额度卡片都会使用这个名字。
 - 后缀只能用小写字母、数字和连字符（宿主对可配置插件 provider ID 的限制）；`label` 可省略，默认是 `Droid Multi <后缀>`。原有的 `droid-multi` 始终存在，使用本机 `droid` 的登录。
 - 每个 provider 有独立的状态目录（`plugin-state/<provider-id>/v2/`）、额度源（`<provider-id>-quota`）和模型目录；会话 ID 只属于创建它的 provider。
 - **改完配置必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件时，新 provider 会出现，但宿主还没读到它的 `env`，会话会静默使用本机默认登录，用的是错误的账号。顺序正确时，无效的 key 会直接报认证失败，实测可以据此确认 `env` 生效。
