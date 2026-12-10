@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AutonomyLevel, DroidInteractionMode, ReasoningEffort,
-  type DroidSessionUpdateSettingsOptions, type SessionSettings,
+  type DroidSession, type SessionSettings,
 } from "./droid-sdk.cjs";
 import type { ProviderConfigChanges } from "@getpaseo/plugin/server/provider";
 import { DroidSettingsTimeoutError, updateSessionSettings } from "./settings";
@@ -10,15 +10,16 @@ import { DroidSettingsTimeoutError, updateSessionSettings } from "./settings";
 function fake() {
   let connected = true;
   let closeCalls = 0;
-  const calls: DroidSessionUpdateSettingsOptions[] = [];
-  let update: (changes: DroidSessionUpdateSettingsOptions) => Promise<Record<string, never>> = async () => ({});
+  type Changes = Parameters<DroidSession["updateSettings"]>[0];
+  const calls: Changes[] = [];
+  let update: (changes: Changes) => Promise<Record<string, never>> = async () => ({});
   const settings: SessionSettings = {
     modelId: "test-model", reasoningEffort: ReasoningEffort.Medium,
     interactionMode: DroidInteractionMode.Auto, autonomyLevel: AutonomyLevel.Off,
   };
   const native = {
     settings,
-    async updateSettings(changes: DroidSessionUpdateSettingsOptions) {
+    async updateSettings(changes: Changes) {
       if (!connected) throw new Error("Transport closed");
       calls.push(changes);
       return update(changes);
@@ -28,15 +29,14 @@ function fake() {
       yield { type: "result", success: true };
     },
   };
-  const transport = { async close() { closeCalls++; connected = false; } };
-  return { native, transport, calls, onUpdate(fn: typeof update) { update = fn; }, closeCalls: () => closeCalls, connected: () => connected };
+  return { native, calls, onUpdate(fn: typeof update) { update = fn; }, closeCalls: () => closeCalls, connected: () => connected };
 }
 
 test("an ordinary native settings rejection preserves subsequent prompts and settings changes", async () => {
   const f = fake();
   const rejection = new Error("Model setting was rejected by native RPC");
   f.onUpdate(async () => { throw rejection; });
-  await assert.rejects(updateSessionSettings(f.native, f.transport, { model: "stale-model" }), (error) => error === rejection);
+  await assert.rejects(updateSessionSettings(f.native, { model: "stale-model" }), (error) => error === rejection);
   assert.equal(f.connected(), true);
   assert.equal(f.closeCalls(), 0);
   const messages = [];
@@ -44,7 +44,7 @@ test("an ordinary native settings rejection preserves subsequent prompts and set
   assert.deepEqual(messages, [{ type: "result", success: true }]);
 
   f.onUpdate(async () => ({}));
-  await updateSessionSettings(f.native, f.transport, { model: "valid-model", mode: "spec", thinkingOption: "high" });
+  await updateSessionSettings(f.native, { model: "valid-model", mode: "spec", thinkingOption: "high" });
   assert.deepEqual(f.calls.at(-1), {
     modelId: "valid-model", reasoningEffort: ReasoningEffort.High,
     interactionMode: DroidInteractionMode.Spec, autonomyLevel: AutonomyLevel.Off,
@@ -64,23 +64,20 @@ test("invalid picker values and restricted modes fail locally without sending or
     [{ mode: "spec" }, /organization policy/],
     [{ settings: { unknown: true } }, /Unknown Droid setting/],
   ] satisfies Array<[ProviderConfigChanges, RegExp]>) {
-    await assert.rejects(updateSessionSettings(f.native, f.transport, changes), message);
+    await assert.rejects(updateSessionSettings(f.native, changes), message);
   }
   assert.equal(f.calls.length, 0);
   assert.equal(f.connected(), true);
   assert.equal(f.closeCalls(), 0);
-  await updateSessionSettings(f.native, f.transport, { mode: "auto-low" });
+  await updateSessionSettings(f.native, { mode: "auto-low" });
   assert.equal(f.calls.length, 1);
 });
 
-test("a settings deadline closes an uncertain connection and ignores a late RPC response", async () => {
+test("a settings deadline reports the uncertain update and leaves teardown to the caller", async () => {
   const f = fake();
   let finish!: (result: Record<string, never>) => void;
   f.onUpdate(() => new Promise((resolve) => { finish = resolve; }));
-  await assert.rejects(updateSessionSettings(f.native, f.transport, { mode: "spec" }, 5), DroidSettingsTimeoutError);
-  assert.equal(f.closeCalls(), 1);
-  assert.equal(f.connected(), false);
+  await assert.rejects(updateSessionSettings(f.native, { mode: "spec" }, 5), DroidSettingsTimeoutError);
   finish({});
-  await assert.rejects(updateSessionSettings(f.native, f.transport, { mode: "ask" }), /Transport closed/);
-  assert.equal(f.closeCalls(), 1, "A subsequent rejection must not attempt another timeout teardown");
+  assert.equal(f.closeCalls(), 0, "The caller owns closing the session");
 });

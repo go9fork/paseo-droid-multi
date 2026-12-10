@@ -21,7 +21,6 @@ import {
   type ModelInfo,
   type ListSkillsResult,
   type CompactSessionRequestParams,
-  type StringFramedDroidClientTransport,
 } from "./droid-sdk.cjs";
 import type { DroidMessage } from "./droid-sdk.cjs";
 import {
@@ -34,11 +33,12 @@ import {
 } from "@getpaseo/plugin/server/provider";
 import { createDroidProvider, supported, type DroidDependencies } from "./provider";
 import { preparePrompt, type PreparedPrompt } from "./attachments";
-import { SteeringRejectedError, type SteeringOptions } from "./steering";
+import { DaemonPool, type DaemonRecord, type DaemonRecordStore } from "./daemon";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { type NativeCommand, type ContextBreakdown } from "./commands";
 import type { Permissions } from "./permissions";
 
+type SteeringOptions = Pick<MessageOptions, "images" | "files">;
 const cwd = "/tmp/droid-provider-tests";
 const nativeId = "68c0cb90-4209-49e2-a7e7-f1d4fc1e49fb";
 
@@ -50,25 +50,25 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-class FakeTransport implements StringFramedDroidClientTransport {
-  isConnected = true;
-  closeCalls = 0;
-  readonly onClose = new Set<() => void>();
-  async send() {}
-  onMessage() {}
-  errorHandler?: (error: Error) => void;
-  onError(handler: (error: Error) => void) { this.errorHandler = handler; }
-  async close() {
-    this.closeCalls++;
-    if (!this.isConnected) return;
-    this.isConnected = false;
-    this.errorHandler?.(new Error("Fake Droid transport closed"));
-    for (const callback of this.onClose) callback();
-  }
+/** A stand-in for one `droid daemon` process and its SDK connection. */
+class FakeDaemon {
+  alive = true;
+  disconnectCalls = 0;
+  readonly onDisconnect = new Set<() => void>();
+  constructor(readonly pid: number, readonly config: { apiKey?: string; execPath?: string; env?: Record<string, string | undefined> }) {}
+  get isConnected() { return this.alive && this.disconnectCalls === 0; }
+  /** The daemon process dies without its owner asking. */
+  kill() { this.alive = false; for (const callback of this.onDisconnect) callback(); }
+}
+
+class MemoryRecordStore implements DaemonRecordStore {
+  records: DaemonRecord[] = [];
+  async read() { return [...this.records]; }
+  async write(records: readonly DaemonRecord[]) { this.records = [...records]; }
 }
 
 type Script = (native: FakeNative, text: string) => AsyncGenerator<DroidMessage>;
-type NativeOptions = { transport: StringFramedDroidClientTransport; permissionHandler: Permissions["permissionHandler"]; askUserHandler: Permissions["askUserHandler"] };
+type NativeOptions = { permissionHandler: Permissions["permissionHandler"]; askUserHandler: Permissions["askUserHandler"] };
 
 class FakeNative {
   id: string = nativeId;
@@ -89,13 +89,18 @@ class FakeNative {
   readonly notifications = new Set<(notification: Record<string, unknown>) => void>();
   readonly nativeTurnIds: string[] = [];
   skillHandler?: () => Promise<ListSkillsResult>;
-  compactHandler?: (native: FakeNative, params?: CompactSessionRequestParams) => Promise<{ session: FakeNative; removedCount: number }>;
+  compactHandler?: (native: FakeNative, params?: CompactSessionRequestParams) => Promise<{ removedCount: number }>;
+  queueHandler?: (text: string, options?: SteeringOptions) => Promise<void>;
+  readonly queued: Array<{ text: string; options?: SteeringOptions }> = [];
+  async queueMessage(text: string, options?: SteeringOptions) {
+    this.queued.push({ text, options });
+    await this.queueHandler?.(text, options);
+    return { requestId: randomUUID() };
+  }
   async listSkills(): Promise<ListSkillsResult> { return this.skillHandler ? this.skillHandler() : { skills: [] }; }
   async compact(params?: CompactSessionRequestParams) {
     if (this.compactHandler) return this.compactHandler(this, params);
-    const session = new FakeNative(this.options, this.script, this.context, this.afterSubscribe);
-    session.id = randomUUID();
-    return { session, removedCount: 2 };
+    return { removedCount: 2 };
   }
   onNotification(callback: (notification: Record<string, unknown>) => void) {
     this.notifications.add(callback);
@@ -105,7 +110,7 @@ class FakeNative {
   notify(payload: unknown) {
     const parsed = SessionNotificationPayloadSchema.safeParse(payload);
     assert.ok(parsed.success, parsed.success ? "" : parsed.error.message);
-    for (const callback of this.notifications) callback({ params: { notification: parsed.data } });
+    for (const callback of this.notifications) callback(parsed.data as unknown as Record<string, unknown>);
   }
   notifyMessage(event: DroidMessage, turnId: string) {
     if (event.type === "result") {
@@ -129,9 +134,7 @@ class FakeNative {
       this.notify({ ...event, errorType: "Error" });
     } else this.notify(event);
   }
-  constructor(readonly options: NativeOptions, private readonly script: Script, private readonly context?: (native: FakeNative) => Promise<GetContextStatsResult>, private readonly afterSubscribe?: (native: FakeNative) => void) {
-    options.transport.onError(() => { for (const callback of this.onShutdown) callback(); });
-  }
+  constructor(readonly options: NativeOptions, private readonly script: Script, private readonly context?: (native: FakeNative) => Promise<GetContextStatsResult>, private readonly afterSubscribe?: (native: FakeNative) => void) {}
   async *stream(text: string, options?: MessageOptions) {
     this.streamCalls++;
     this.streamInputs.push({ text, options });
@@ -159,7 +162,10 @@ class FakeNative {
     const limit = this.settings.modelId === "large-model" ? 500000 : 128000;
     return { used, remaining: limit - used, limit, accuracy: ContextStatsAccuracy.Estimated, updatedAt: "2026-10-17T00:00:00.000Z" };
   }
-  async close() { this.closeCalls++; }
+  async close() {
+    this.closeCalls++;
+    for (const callback of this.onShutdown) callback();
+  }
 }
 
 function result(success = true): DroidMessage {
@@ -219,8 +225,7 @@ interface SetupOptions {
 async function setup(script: Script = successful, gates: SetupOptions = {}) {
   const directory = await mkdtemp(join(tmpdir(), "droid-provider-state-"));
   const snapshotStore = gates.snapshotStore ?? new FileSnapshotStore(directory);
-  const transports: FakeTransport[] = [];
-  const transportOptions = new Map<FakeTransport, { cwd?: string; env?: Readonly<Record<string, string>> }>();
+  const daemons: FakeDaemon[] = [];
   let catalogCalls = 0;
   const natives: FakeNative[] = [];
   const resumed: string[] = [];
@@ -228,72 +233,79 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
   const modelsStarted = deferred<void>();
   const steerCalls: Array<{ text: string; options?: SteeringOptions }> = [];
   const steerStarted = deferred<void>();
-  const steerCancellations: Array<Error | undefined> = [];
   const sends = new Map<string, Promise<void>>();
+  const OWNER_PID = 1000;
+  let nextPid = 2000;
+  function track(native: FakeNative) {
+    native.skillHandler = gates.skills;
+    native.compactHandler = gates.compact;
+    native.queueHandler = async (text, options) => {
+      steerCalls.push({ text, options });
+      steerStarted.resolve();
+      await gates.steer?.(text, options);
+    };
+    natives.push(native);
+    return native as unknown as DroidSession;
+  }
+  function connectedDroid(daemon: FakeDaemon) {
+    return {
+      models: {
+        async list() {
+          const call = ++catalogCalls;
+          modelsStarted.resolve();
+          if (gates.models) {
+            const closed = new Promise<never>((_resolve, reject) => daemon.onDisconnect.add(() => reject(new Error("Catalog daemon closed"))));
+            await Promise.race([gates.models.promise, closed]);
+          }
+          if (gates.catalog) return gates.catalog(call, (daemon.config.env ?? {}) as Record<string, string>, undefined);
+          return [{ id: "test-model", displayName: "Test model", supportedReasoningEfforts: [], disabled: false, noImageSupport: gates.noImageSupport ?? false }];
+        },
+      },
+      commands: { list: async () => (gates.commands ?? (async () => []))() },
+      sessions: {
+        async create(options: NativeOptions) {
+          createStarted.resolve();
+          if (gates.create) {
+            const closed = new Promise<never>((_resolve, reject) => daemon.onDisconnect.add(() => reject(new Error("Initialization daemon closed"))));
+            await Promise.race([gates.create.promise, closed]);
+          }
+          return track(new FakeNative(options, script, gates.context, gates.afterSubscribe));
+        },
+        async resume(id: string, options: NativeOptions) {
+          resumed.push(id);
+          const native = new FakeNative(options, script, gates.context, gates.afterSubscribe);
+          native.id = id;
+          return track(native);
+        },
+        getContextBreakdown: gates.contextBreakdown ?? (async () => ({
+          modelId: "test-model", modelDisplayName: "Test model", contextBudget: 128000, usedTokens: 1000, freeTokens: 127000,
+          categories: [{ name: "Messages", tokens: 1000 }],
+        })),
+      },
+      disconnect() { daemon.disconnectCalls++; daemon.alive = false; for (const callback of daemon.onDisconnect) callback(); },
+    };
+  }
+  const pool = new DaemonPool(new MemoryRecordStore(), {
+    start: (async (config: FakeDaemon["config"]) => {
+      const daemon = new FakeDaemon(nextPid++, config);
+      daemons.push(daemon);
+      return connectedDroid(daemon);
+    }) as never,
+    processes: async () => [
+      { pid: OWNER_PID, ppid: 1, started: "owner", command: "plugin" },
+      ...daemons.filter((daemon) => daemon.alive).map((daemon) => ({ pid: daemon.pid, ppid: OWNER_PID, started: "start", command: "droid daemon --listen ipc" })),
+    ],
+    isAlive: (pid) => daemons.some((daemon) => daemon.pid === pid && daemon.alive),
+    signal: (pid) => { daemons.find((daemon) => daemon.pid === pid)?.kill(); },
+    ownerPid: OWNER_PID, pollMs: 5, killGraceMs: 200,
+  });
   const deps = {
     snapshotStore,
-    codec: (transport: StringFramedDroidClientTransport) => transport,
+    createPool: () => pool,
     version: async () => gates.version ?? "0.249.0",
-    commands(transport: StringFramedDroidClientTransport) {
-      return { transport, list: gates.commands ?? (async () => []), context: gates.contextBreakdown ?? (async () => ({
-        modelId: "test-model", modelDisplayName: "Test model", contextBudget: 128000, usedTokens: 1000, freeTokens: 127000,
-        categories: [{ name: "Messages", tokens: 1000 }],
-      })) };
-    },
     limits: gates.limits,
     commandTimeoutMs: gates.commandTimeoutMs,
     compactionTimeoutMs: gates.compactionTimeoutMs,
-    async transport(_launch: unknown, options: { cwd?: string; env?: Readonly<Record<string, string>> } = {}) {
-      const transport = new FakeTransport();
-      transports.push(transport);
-      transportOptions.set(transport, options);
-      return transport;
-    },
-    async listModels({ transport }: { transport: FakeTransport }) {
-      const call = ++catalogCalls;
-      modelsStarted.resolve();
-      if (gates.models) {
-        transport.onClose.add(() => gates.models!.reject(new Error("Catalog transport closed")));
-        await gates.models.promise;
-      }
-      if (gates.catalog) {
-        const options = transportOptions.get(transport)!;
-        return gates.catalog(call, options.env ?? {}, options.cwd);
-      }
-      return [{ id: "test-model", displayName: "Test model", supportedReasoningEfforts: [], disabled: false, noImageSupport: gates.noImageSupport ?? false }];
-    },
-    async createSession(options: NativeOptions) {
-      createStarted.resolve();
-      if (gates.create) {
-        options.transport.onError(() => gates.create!.reject(new Error("Initialization transport closed")));
-        await gates.create.promise;
-      }
-      const native = new FakeNative(options, script, gates.context, gates.afterSubscribe);
-      native.skillHandler = gates.skills;
-      native.compactHandler = gates.compact;
-      natives.push(native);
-      return native as unknown as DroidSession;
-    },
-    async resumeSession(id: string, options: NativeOptions) {
-      resumed.push(id);
-      const native = new FakeNative(options, script, gates.context, gates.afterSubscribe);
-      native.id = id;
-      native.skillHandler = gates.skills;
-      native.compactHandler = gates.compact;
-      natives.push(native);
-      return native as unknown as DroidSession;
-    },
-    steering(transport: StringFramedDroidClientTransport) {
-      return {
-        transport,
-        async steer(text: string, options?: SteeringOptions) {
-          steerCalls.push({ text, options });
-          steerStarted.resolve();
-          await gates.steer?.(text, options);
-        },
-        cancelPending(error?: Error) { steerCancellations.push(error); },
-      };
-    },
     ...(gates.prepare ? { preparePrompt: gates.prepare } : {}),
     ...(gates.contextTimeoutMs === undefined ? {} : { contextTimeoutMs: gates.contextTimeoutMs }),
     ...(gates.settingsTimeoutMs === undefined ? {} : { settingsTimeoutMs: gates.settingsTimeoutMs }),
@@ -301,7 +313,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
   } as unknown as DroidDependencies;
   const connection = await createDroidProvider(deps).connect({
     versions: [1], capabilities: supported,
-    launch: { command: "fake-droid", args: [], env: {} },
+    launch: { command: "fake-droid", args: [], env: { FACTORY_API_KEY: "test-key" } },
   });
   const events: ProviderEvent[] = [];
   const invalid: string[] = [];
@@ -372,7 +384,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     await rm(directory, { recursive: true, force: true });
     assert.deepEqual(invalid, [], "Every emitted event must satisfy the Paseo provider protocol");
   }
-  return { connection, events, waitFor, config, open, prompt, sendPrompt, sent, rejectedSteer, terminalTurns, cleanup, transports, natives, resumed, snapshotStore, createStarted, modelsStarted, steerCalls, steerStarted, steerCancellations, catalogCalls: () => catalogCalls };
+  return { connection, events, waitFor, config, open, prompt, sendPrompt, sent, rejectedSteer, terminalTurns, cleanup, daemons, pool, natives, resumed, snapshotStore, createStarted, modelsStarted, steerCalls, steerStarted, catalogCalls: () => catalogCalls };
 }
 
 function catalogModel(tokenMultiplier: number, id = "test-model"): ModelInfo {
@@ -500,38 +512,30 @@ test("unknown commands and invalid builtin arguments fail before running a model
   } finally { await h.cleanup(); }
 });
 
-test("compact replaces the native handle, rebinds events and saves a fresh reference before completion", async () => {
+test("compact keeps the native session, retains its observer and saves a fresh checkpoint before completion", async () => {
   const h = await setup();
   try {
     await h.open();
     const initial = await h.waitFor("session.opened");
-    const oldSnapshot = await h.snapshotStore.load(initial.persistence!);
     const original = h.natives[0];
-    let successor: FakeNative | undefined;
-    original.compactHandler = async (native, params) => {
+    original.compactHandler = async (_native, params) => {
       assert.equal(params?.customInstructions, "Keep the important decisions");
-      successor = new FakeNative(native.options, successful);
-      successor.id = randomUUID();
-      return { session: successor, removedCount: 4 };
+      return { removedCount: 4 };
     };
     const receipt = await runCommand(h, "compact", "Keep the important decisions", "compaction");
     assert.equal(receipt.result.type, "completed");
     const saved = h.events.findLast((event) => event.type === "session.persistence");
     assert.ok(saved?.type === "session.persistence");
-    assert.equal((saved.persistence.data as { nativeSessionId: string }).nativeSessionId, successor!.id);
-    assert.notEqual((saved.persistence.data as { snapshotKey: string }).snapshotKey, (initial.persistence!.data as { snapshotKey: string }).snapshotKey);
-    assert.deepEqual(await h.snapshotStore.load(initial.persistence!), oldSnapshot);
-    assert.equal(original.notifications.size, 0);
-    assert.equal(successor!.notifications.size, 1);
+    assert.equal((saved.persistence.data as { nativeSessionId: string }).nativeSessionId, original.id);
+    assert.equal(original.notifications.size, 1);
     assert.ok(h.events.indexOf(saved) < h.events.indexOf(receipt));
     await h.prompt("after-compaction");
     await h.waitFor("session.turn", (event) => event.state === "completed");
-    assert.equal(original.streamCalls, 0);
-    assert.equal(successor!.streamCalls, 1);
+    assert.equal(original.streamCalls, 1);
     await h.connection.send({ type: "session.close", requestId: "close-compact", sessionId: "session" });
     await h.waitFor("session.closed");
     await h.open("compacted-resume", saved.persistence);
-    assert.equal(h.resumed[0], successor!.id);
+    assert.equal(h.resumed[0], original.id);
   } finally { await h.cleanup(); }
 });
 
@@ -571,7 +575,7 @@ test("a failed compact checkpoint cannot report completion or overwrite the prio
     assert.equal((await runCommand(h, "context")).result.type, "completed");
     const saved = h.events.findLast((event) => event.type === "session.persistence");
     assert.ok(saved?.type === "session.persistence");
-    assert.notEqual((saved.persistence.data as { nativeSessionId: string }).nativeSessionId, nativeId);
+    assert.equal((saved.persistence.data as { nativeSessionId: string }).nativeSessionId, nativeId);
   } finally { await h.cleanup(); }
 });
 
@@ -608,18 +612,18 @@ test("closing a session cancels a pending read command without publishing a late
   } finally { value.resolve("Stopped"); await h.cleanup(); }
 });
 
-test("same-ID compaction replaces its observer and nonpersistent sessions never write snapshots", async () => {
-  const h = await setup(successful, { compact: async (native) => ({ session: new FakeNative(native.options, successful), removedCount: 1 }) });
+test("compaction keeps its observer and nonpersistent sessions never write snapshots", async () => {
+  const h = await setup(successful, { compact: async () => ({ removedCount: 1 }) });
   try {
     h.config.persist = false;
     h.snapshotStore.save = async () => { throw new Error("Nonpersistent sessions must not save"); };
     await h.open();
     assert.equal((await runCommand(h, "compact")).result.type, "completed");
-    assert.equal(h.natives[0].notifications.size, 0);
+    assert.equal(h.natives[0].notifications.size, 1);
     assert.equal(h.events.some((event) => event.type === "session.persistence"), false);
     await h.prompt();
     await h.waitFor("session.turn", (event) => event.state === "completed");
-    assert.equal(h.natives[0].streamCalls, 0);
+    assert.equal(h.natives[0].streamCalls, 1);
   } finally { await h.cleanup(); }
 });
 
@@ -780,7 +784,7 @@ test("closing one session waiting for a shared refresh returns promptly and leav
     await h.modelsStarted.promise;
     await h.connection.send({ type: "session.close", requestId: "cancel-catalog-wait", sessionId: "closing" });
     await h.waitFor("request.completed", (e) => e.requestId === "cancel-catalog-wait");
-    assert.equal(h.transports[0].isConnected, true);
+    assert.equal(h.daemons[0].isConnected, true);
     assert.equal(h.natives.length, 0); assert.equal(h.catalogCalls(), 1);
     gate.resolve(); await survivor;
     assert.equal(h.natives.length, 1);
@@ -953,7 +957,7 @@ test("failed, invalid and timed-out context telemetry never fails a turn or clos
       assert.equal((h.terminalTurns()[0] as Extract<ProviderEvent, { type: "session.turn" }>).state, "completed");
       assert.equal(h.events.filter((event) => event.type === "request.failed" || event.type === "session.notice").length, 0);
       assert.ok(h.events.filter((event) => event.type === "session.usage").every((event) => event.usage.contextWindowMaxTokens === undefined));
-      assert.equal(h.transports.at(-1)?.isConnected, true, "Optional context timeout must not close a working transport");
+      assert.equal(h.daemons.at(-1)?.isConnected, true, "Optional context timeout must not close a working daemon connection");
       const latest = h.events.findLast((event) => event.type === "session.usage") as Extract<ProviderEvent, { type: "session.usage" }>;
       assert.deepEqual(latest.usage, { inputTokens: 12, outputTokens: 4, cachedInputTokens: 2 });
     } finally { pending.resolve(stats(99, 200000)); await h.cleanup(); }
@@ -973,7 +977,7 @@ test("closing a session cancels an in-flight context wait and suppresses a late 
     pending.resolve(stats(4000, 200000));
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(h.events.slice(after).filter((event) => event.type === "session.usage").length, 0);
-    assert.ok(h.transports.every((transport) => !transport.isConnected));
+    assert.ok(h.natives.every((native) => native.closeCalls > 0));
   } finally { pending.resolve(stats(4000, 200000)); await h.cleanup(); }
 });
 
@@ -1129,11 +1133,12 @@ test("completed-turn persistence restores final snapshots after close and reopen
     assert.deepEqual(h.resumed, [nativeId]);
     assert.equal(h.natives[0].streamCalls, 1);
     assert.equal(h.natives[1].streamCalls, 0);
-    assert.ok(h.transports.every((transport, index) => index === h.transports.length - 1 || !transport.isConnected));
+    assert.equal(h.daemons.length, 1, "Sessions of one account share a single daemon");
+    assert.equal(h.daemons[0].isConnected, true);
   } finally { await h.cleanup(); }
 });
 
-test("session close during native initialization closes its transport and never publishes a ready session", async () => {
+test("session close during native initialization closes its native session and never publishes a ready session", async () => {
   const gate = deferred<void>();
   const h = await setup(successful, { create: gate });
   try {
@@ -1142,9 +1147,12 @@ test("session close during native initialization closes its transport and never 
     await h.connection.send({ type: "session.close", requestId: "close-opening", sessionId: "session" });
     await h.waitFor("request.completed", (event) => event.requestId === "close-opening");
     assert.equal(h.events.filter((event) => event.type === "session.opened" || event.type === "session.ready").length, 0);
-    assert.ok(h.transports.every((transport) => !transport.isConnected));
     assert.equal(h.natives.length, 0);
     await h.waitFor("request.failed", (event) => event.requestId === "opening");
+    gate.resolve();
+    for (let attempt = 0; attempt < 100 && !(h.natives[0]?.closeCalls > 0); attempt++) await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    assert.ok(h.natives[0]?.closeCalls > 0, "A session created after the close request must be closed immediately");
+    assert.equal(h.events.filter((event) => event.type === "session.opened" || event.type === "session.ready").length, 0);
   } finally { gate.resolve(); await h.cleanup(); }
 });
 
@@ -1157,7 +1165,7 @@ test("connection close releases a pending catalog immediately instead of waiting
     await h.modelsStarted.promise;
     closing = h.connection.close();
     await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(h.transports[0].isConnected, false, "Closing the connection must cancel the catalog transport while session.open is waiting for it");
+    assert.equal(h.daemons[0].isConnected, false, "Closing the connection must cancel the catalog daemon while session.open is waiting for it");
     await closing;
     assert.equal(h.events.filter((event) => event.type === "session.opened" || event.type === "session.ready").length, 0);
   } finally { gate.resolve(); await closing; await h.cleanup(); }
@@ -1220,7 +1228,6 @@ test("active steering acknowledges the original turn in order without interrupti
     assert.deepEqual(first.result, { type: "steer", turnId: original.result.turnId });
     assert.deepEqual(second.result, { type: "steer", turnId: original.result.turnId });
     assert.deepEqual(h.steerCalls.map((call) => call.text), ["First steering update", "Second steering update"]);
-    assert.deepEqual(h.steerCalls.map((call) => call.options?.messageId), ["steer-1", "steer-2"]);
     assert.equal(h.events.filter((event) => event.type === "session.turn" && event.state === "started").length, 1);
     assert.equal(h.terminalTurns().length, 0, "Steering must leave the original turn active");
     assert.equal(h.natives[0].streamCalls, 1);
@@ -1380,10 +1387,10 @@ test("late steering acknowledgments cannot falsely succeed after the original tu
         await h.waitFor("session.turn", (event) => event.state === "completed");
         await h.waitFor("session.persistence");
       }
-      assert.equal(h.steerCalls[0].options?.signal?.aborted, true);
       ack.resolve();
       await h.rejectedSteer("late-steer", /turn ended/);
-      assert.equal(h.events.filter((event) => event.type === "timeline.item" && event.item.type === "user_message" && event.item.clientMessageId === "late-steer").length, 1, "An attempted native update remains visible even when its late acknowledgment cannot count as successful steering");
+      assert.equal(h.events.filter((event) => event.type === "timeline.item" && event.item.type === "user_message" && event.item.clientMessageId === "late-steer").length, 0, "A late acknowledgment must not render as a sent message");
+      assert.equal(h.events.filter((event) => event.type === "timeline.item" && event.item.id === "paseo:steer-unconfirmed:late-steer").length, 1, "The attempted update stays visible as an unconfirmed warning");
       assert.equal(h.terminalTurns().length, 1);
       assert.equal(h.natives[0].streamCalls, 1);
       assert.equal(h.natives[0].interruptCalls, interrupted ? 1 : 0);
@@ -1511,8 +1518,8 @@ test("a rejected steering update retains the pending AskUser even when clearing 
     await h.steerStarted.promise;
     assert.equal(h.events.filter((event) => event.type === "timeline.item" && event.item.type === "user_message" && event.item.clientMessageId === "failed-clearing-steer").length, 0,
       "An update awaiting acknowledgment is not a sent user row");
-    ack.reject(new SteeringRejectedError(-32602));
-    await h.rejectedSteer("failed-clearing-steer", /Droid rejected steering/);
+    ack.reject(new Error("Steering rejected by Droid"));
+    await h.rejectedSteer("failed-clearing-steer", /Steering rejected by Droid/);
     assert.equal(turn.answers.length, 0);
     assert.equal(h.events.filter((event) => event.type === "session.permission_resolved").length, 0);
     assert.equal(h.terminalTurns().length, 0);
@@ -1736,7 +1743,6 @@ test("session close remains independent of an awaiting steering acceptance promi
     await h.connection.send({ type: "session.close", requestId: "close-during-steer", sessionId: "session" });
     await h.waitFor("request.completed", (event) => event.requestId === "close-during-steer");
     assert.equal(h.terminalTurns().length, 1);
-    assert.equal(h.steerCalls[0].options?.signal?.aborted, true);
     ack.resolve();
     await h.rejectedSteer("steer-before-close", /turn ended/);
     assert.equal(h.natives[0].streamCalls, 1);
@@ -1756,8 +1762,8 @@ test("rejected settings preserve the connection for another prompt and a correct
     };
     await h.connection.send({ type: "session.configure", requestId: "rejected-setting", sessionId: "session", changes: { model: "disabled-model" } });
     await h.waitFor("request.failed", (event) => event.requestId === "rejected-setting");
-    assert.equal(h.transports.at(-1)?.isConnected, true);
-    assert.equal(h.transports.at(-1)?.closeCalls, 0);
+    assert.equal(h.daemons.at(-1)?.isConnected, true);
+    assert.equal(native.closeCalls, 0);
     assert.equal(h.events.filter((event) => event.type === "session.runtime_failed").length, 0);
     await h.prompt("after-rejected-setting");
     await h.waitFor("session.turn", (event) => event.state === "completed");
@@ -1765,13 +1771,14 @@ test("rejected settings preserve the connection for another prompt and a correct
     await h.waitFor("request.completed", (event) => event.requestId === "corrected-setting");
     assert.equal(native.settings.autonomyLevel, AutonomyLevel.Low);
     assert.equal(native.streamCalls, 1);
-    assert.equal(h.transports.at(-1)?.isConnected, true);
+    assert.equal(native.closeCalls, 0);
+    assert.equal(h.daemons.at(-1)?.isConnected, true);
   } finally { await h.cleanup(); }
 });
 
 test("an uncertain steering ACK is persisted as a warning rather than a sent message", async () => {
   const turn = heldTurn();
-  const h = await setup(turn.script, { steer: async () => { throw new Error("Acknowledgment unavailable"); } });
+  const h = await setup(turn.script, { steer: async () => { throw new DroidTimeoutError("Acknowledgment unavailable"); } });
   try {
     await h.open();
     await h.prompt();
@@ -1839,7 +1846,8 @@ test("a timed-out settings update invalidates the closed session instead of acce
     await h.connection.send({ type: "session.configure", requestId: "stalled-settings", sessionId: "session", changes: { mode: "auto-low" } });
     await h.waitFor("session.runtime_failed");
     await h.waitFor("request.failed", (event) => event.requestId === "stalled-settings");
-    assert.equal(h.transports.at(-1)?.isConnected, false);
+    assert.ok(h.natives[0].closeCalls > 0);
+    assert.equal(h.daemons.at(-1)?.isConnected, true, "Only the uncertain session is closed; other sessions keep the daemon");
     await h.prompt("after-settings-timeout");
     const rejected = await h.waitFor("session.prompt_result", (event) => event.clientMessageId === "after-settings-timeout");
     assert.equal(rejected.result.type, "failed");
@@ -1986,13 +1994,13 @@ test("Stop cancels an autonomous AskUser turn and closing removes its observer",
   } finally { await h.cleanup(); }
 });
 
-test("an idle/background transport failure fails its turn once and removes the observer", async () => {
+test("an idle/background daemon exit fails its turn once and removes the observer", async () => {
   const h = await setup();
   try {
     await h.open(); backgroundStart(h.natives[0]);
     await h.waitFor("session.turn", (e) => e.state === "started");
     h.natives[0].notify({ type: "tool_call", toolUse: { type: "tool_use", id: "failed-background-read", name: "Read", input: { file_path: "/test/file.txt" } } });
-    await h.transports.at(-1)!.close();
+    h.daemons.at(-1)!.kill();
     await h.waitFor("session.runtime_failed");
     assert.equal(h.terminalTurns().length, 1);
     assert.equal((h.terminalTurns()[0] as Extract<ProviderEvent, { type: "session.turn" }>).state, "failed");
@@ -2121,13 +2129,13 @@ test("native wakeups received while opening are published after ready and preser
   } finally { await h.cleanup(); }
 });
 
-test("a prompt racing transport failure is refused before invoking the native stream", async () => {
+test("a prompt after the daemon exits is refused before invoking the native stream", async () => {
   const h = await setup();
   try {
     await h.open();
-    const failed = h.transports.at(-1)!.close();
+    h.daemons.at(-1)!.kill();
+    await h.waitFor("session.runtime_failed");
     await h.prompt("failure-race");
-    await failed;
     const rejected = await h.waitFor("session.prompt_result");
     assert.equal(rejected.result.type, "failed");
     assert.equal(h.natives[0].streamCalls, 0);

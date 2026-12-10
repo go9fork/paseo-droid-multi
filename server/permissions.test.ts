@@ -9,7 +9,6 @@ import {
 } from "./droid-sdk.cjs";
 import type { ProviderEvent, ProviderPermissionRequest } from "@getpaseo/plugin/server/provider";
 import { Permissions } from "./permissions";
-import { scriptPermissionParamsSchema, type ScriptPermissionParams } from "./permission-compatibility";
 
 function permission(
   details: ToolConfirmationDetails[] = [{ type: Confirmation.Execute, fullCommand: "echo hello", command: "echo" }],
@@ -36,117 +35,6 @@ function fixture() {
   return { events, permissions, request };
 }
 
-function scriptPermission(): ScriptPermissionParams {
-  return scriptPermissionParamsSchema.parse({
-    toolUses: [{
-      toolUse: {
-        type: "tool_use", id: "native-script-1", name: "Script",
-        thoughtSignature: "private-thought-signature-sentinel",
-        namespace: "private-protocol-namespace-sentinel",
-        scriptExecution: { runId: "private-run-id-sentinel", outerToolUseId: "private-outer-id-sentinel" },
-        input: {
-          script: 'await tools.paseo.send_agent_prompt({agentId: inputs.agentId, prompt: "Follow up"});\nawait tools.Create({file_path: "/tmp/script-note.txt", content: "Complete note"});',
-          inputs: { agentId: "child-agent-42" },
-        },
-      },
-      confirmationType: "script",
-      details: {
-        type: "script", impactLevel: "high",
-        calls: [
-          {
-            toolName: "paseo___send_agent_prompt", line: 1, column: 7,
-            toolInput: { agentId: "child-agent-42", prompt: "Follow up" },
-            confirmation: { type: Confirmation.McpTool, toolName: "paseo___send_agent_prompt", serverName: "paseo", actualToolName: "send_agent_prompt", impactLevel: "high" },
-          },
-          {
-            toolName: "Create", line: 2, column: 7, alwaysAsk: true,
-            toolInput: { file_path: "/tmp/script-note.txt", content: "Complete note" },
-            confirmation: { type: Confirmation.Create, filePath: "/tmp/script-note.txt", fileName: "script-note.txt", content: "Complete note" },
-          },
-        ],
-      },
-    }],
-    options: [
-      { label: "Run script once", value: Outcome.ProceedOnce },
-      { label: "Run always", value: Outcome.ProceedAlways },
-      { label: "Cancel script", value: Outcome.Cancel },
-    ],
-  });
-}
-
-test("native Script permissions require explicit once approval and visibly review the complete script and every call", async () => {
-  const { permissions, request, events } = fixture();
-  const params = scriptPermission();
-  const result = permissions.scriptPermissionHandler(params);
-  const card = request();
-  assert.equal(permissions.hasPendingTools(), true);
-  assert.equal(card.kind, "tool");
-  assert.deepEqual(card.actions?.map(({ id, label }) => ({ id, label })), [
-    { id: Outcome.ProceedOnce, label: "Run script once" },
-    { id: Outcome.Cancel, label: "Cancel script" },
-  ]);
-  assert.equal(card.detail?.type, "plain_text");
-  assert.doesNotMatch(JSON.stringify(card), /private-(?:thought-signature|protocol-namespace|run-id|outer-id)-sentinel/);
-  const visible = card.detail?.type === "plain_text" ? card.detail.text ?? "" : "";
-  assert.ok(visible.includes(String(params.toolUses[0].toolUse.input.script)), "Show original script with its original line breaks");
-  for (const expected of [
-    "all 1 requested action", "all 2 reported tool calls", "Call 1/2", "paseo___send_agent_prompt", "line 1, column 7",
-    '"agentId": "child-agent-42"', '"prompt": "Follow up"', '"serverName": "paseo"', '"actualToolName": "send_agent_prompt"',
-    "Call 2/2", "line 2, column 7", "/tmp/script-note.txt", "Complete note", "always requires approval",
-  ]) assert.ok(visible.includes(expected), `Missing Script approval detail: ${expected}`);
-  assert.throws(() => permissions.respond(card.id, { behavior: "allow" }));
-  assert.throws(() => permissions.respond(card.id, { behavior: "allow", selectedActionId: Outcome.ProceedAlways }));
-  assert.equal(events.filter((event) => event.type === "session.permission_resolved").length, 0);
-  permissions.respond(card.id, { behavior: "allow", selectedActionId: Outcome.ProceedOnce });
-  assert.equal(await result, Outcome.ProceedOnce);
-  assert.equal(permissions.hasPendingTools(), false);
-});
-
-test("Script approval never uses exact MCP preapproval and close cancels the pending script", async () => {
-  const events: ProviderEvent[] = [];
-  const permissions = new Permissions("session", (event) => events.push(event), {
-    preapproved: [{ kind: "mcp", server: "paseo", tool: "send_agent_prompt" }],
-  });
-  const result = permissions.scriptPermissionHandler(scriptPermission());
-  assert.equal(events[0]?.type, "session.permission");
-  assert.equal(permissions.hasPendingTools(), true);
-  assert.equal(permissions.supersedeQuestions("Different task"), 0);
-  assert.equal(permissions.hasPendingTools(), true);
-  permissions.close();
-  assert.equal(await result, Outcome.Cancel);
-  assert.equal(permissions.hasPendingTools(), false);
-  assert.equal(events.filter((event) => event.type === "session.permission_resolved").length, 1);
-  await assert.rejects(permissions.scriptPermissionHandler(scriptPermission()), /closed/);
-});
-
-test("mixed Script and ordinary tool batches review every action and still offer only once or cancel", async () => {
-  const { permissions, request } = fixture();
-  const params = scriptPermission();
-  params.toolUses.push(permission([{ type: Confirmation.Execute, command: "echo", fullCommand: "echo extra-batch-action > /tmp/extra.txt" }]).toolUses[0]);
-  const result = permissions.scriptPermissionHandler(params);
-  const card = request();
-  const visible = card.detail?.type === "plain_text" ? card.detail.text ?? "" : "";
-  for (const expected of ["all 2 requested actions", "Action 1/2", "Call 1/2", "Call 2/2", "Action 2/2", "echo extra-batch-action > /tmp/extra.txt"])
-    assert.ok(visible.includes(expected), `Missing mixed Script action: ${expected}`);
-  assert.deepEqual(card.actions?.map(({ id }) => id), [Outcome.ProceedOnce, Outcome.Cancel]);
-  permissions.respond(card.id, { behavior: "deny" });
-  assert.equal(await result, Outcome.Cancel);
-});
-
-test("malformed or future Script calls fail closed before an approval card can be opened", async () => {
-  const { permissions, events } = fixture();
-  const paramsFixture = scriptPermission();
-  const first = paramsFixture.toolUses[0];
-  assert.equal(first.details.type, "script");
-  if (first.details.type !== "script") throw new Error("Expected native Script fixture");
-  for (const malformed of [
-    { ...paramsFixture, toolUses: [{ ...first, details: { ...first.details, calls: [{ ...first.details.calls[0], confirmation: { type: "recommend_mission", reason: "future operation" } }] } }] },
-    { ...paramsFixture, toolUses: [{ ...first, details: { ...first.details, calls: [{ ...first.details.calls[0], toolInput: undefined }] } }] },
-    { ...paramsFixture, toolUses: [{ ...first, details: { ...first.details, calls: [{ ...first.details.calls[0], confirmation: first.details }] } }] },
-  ]) await assert.rejects(permissions.scriptPermissionHandler(malformed as unknown as ScriptPermissionParams));
-  assert.equal(events.length, 0);
-  assert.equal(permissions.hasPendingTools(), false);
-});
 
 test("tool permissions preserve offered outcomes and reject forged approvals", async () => {
   const { permissions, events, request } = fixture();

@@ -25,6 +25,7 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv = process.env)
 }
 
 test("按 Paseo 宿主方式编译并间接 eval 插件包时，SDK 依赖初始化不失败", async () => {
+  await mkdir(path.join(root, "tmp"), { recursive: true });
   const dir = await mkdtemp(path.join(root, "tmp", "host-eval-"));
   try {
     const bundle = path.join(dir, "bundle.js");
@@ -47,6 +48,7 @@ test("按 Paseo 宿主方式编译并间接 eval 插件包时，SDK 依赖初始
 });
 
 test("宿主编译并校验后，按 config.json 中的账号注册多个 provider 与额度源", async () => {
+  await mkdir(path.join(root, "tmp"), { recursive: true });
   const dir = await mkdtemp(path.join(root, "tmp", "host-multi-"));
   try {
     const home = path.join(dir, "paseo-home");

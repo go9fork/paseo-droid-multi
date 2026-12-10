@@ -14,8 +14,7 @@ export type NativeUpdate =
 /** One lifetime subscription, independent of the SDK's per-prompt iterator. */
 export function observeSession(native: Pick<DroidSession, "onNotification">, receive: (update: NativeUpdate) => void): () => void {
   return native.onNotification((notification) => {
-    const params = notification.params as { notification?: unknown } | undefined;
-    const parsed = SessionNotificationPayloadSchema.safeParse(params?.notification);
+    const parsed = SessionNotificationPayloadSchema.safeParse(notification);
     if (!parsed.success) return;
     if (parsed.data.type === "agent_turn_completed") {
       receive({ type: "completion", completion: parsed.data });

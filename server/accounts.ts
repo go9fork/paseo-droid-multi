@@ -30,6 +30,11 @@ export function snapshotDirectory(providerId: string, home = paseoHome()): strin
   return join(home, "plugin-state", providerId, "v2");
 }
 
+/** PIDs of the daemons this account started, kept so a later run can reap orphans. */
+export function daemonRecordPath(providerId: string, home = paseoHome()): string {
+  return join(home, "plugin-state", providerId, "daemons.json");
+}
+
 export function accountFor(providerId: string): DroidAccount {
   return providerId === PROVIDER_ID ? DEFAULT_ACCOUNT : { id: providerId, label: providerId };
 }

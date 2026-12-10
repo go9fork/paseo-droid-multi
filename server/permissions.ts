@@ -16,12 +16,6 @@ import type {
   ProviderToolCallDetail,
   ProviderToolPolicy,
 } from "@getpaseo/plugin/server/provider";
-import {
-  scriptPermissionParamsSchema,
-  type ScriptPermissionParams,
-  type ScriptToolConfirmationInfo,
-} from "./permission-compatibility";
-
 type Pending = {
   kind: "tool";
   respond(response: ProviderPermissionResponse): void;
@@ -108,33 +102,6 @@ function literalReview(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
-function scriptActionText(item: ScriptToolConfirmationInfo): string {
-  const { details, toolUse } = item;
-  const original = ["script", "code", "source"].flatMap((key) =>
-    typeof toolUse.input[key] === "string" ? [`Original ${key}:\n${toolUse.input[key]}`] : [],
-  );
-  return [
-    `Script impact level: ${details.impactLevel}`,
-    ...original,
-    "Complete original Script input:",
-    JSON.stringify(toolUse.input, null, 2),
-    `The script requests all ${details.calls.length} reported tool calls:`,
-    ...details.calls.map((call, index) => [
-      `Call ${index + 1}/${details.calls.length}: ${call.toolName} (line ${call.line}, column ${call.column})`,
-      ...(call.alwaysAsk ? ["This call always requires approval."] : []),
-      "Call parameters:",
-      JSON.stringify(call.toolInput, null, 2),
-      "Native confirmation:",
-      JSON.stringify(call.confirmation, null, 2),
-      actionText({
-        toolUse: { ...toolUse, name: call.toolName, input: call.toolInput },
-        confirmationType: call.confirmation.type,
-        details: call.confirmation,
-      }),
-    ].join("\n")),
-  ].join("\n\n");
-}
-
 /** Bridges SDK callbacks into Paseo's native permission and question cards. */
 export class Permissions {
   private readonly pending = new Map<string, Pending>();
@@ -208,59 +175,6 @@ export class Permissions {
     return this.waitForPermission(request, !plan && once ? ToolConfirmationOutcome.ProceedOnce : undefined);
   };
 
-  /** Native Script requests unsupported by the SDK still require explicit review. */
-  readonly scriptPermissionHandler = async (input: ScriptPermissionParams): Promise<RequestPermissionHandlerResult> => {
-    this.assertOpen();
-    // This is also a public bridge entry point: validate before any card or
-    // approval can exist, even when a caller bypasses the transport validator.
-    const params = scriptPermissionParamsSchema.parse(input);
-    const count = params.toolUses.length;
-    const text = [
-      `This approval covers all ${count} requested ${count === 1 ? "action" : "actions"}, including the complete script and every reported call.`,
-      ...params.toolUses.map((item, index) => {
-        const rendered = item.details.type === "script"
-          ? scriptActionText(item as ScriptToolConfirmationInfo)
-          : actionText(item as RequestPermissionRequestParams["toolUses"][number]);
-        return `Action ${index + 1}/${count}: ${item.toolUse.name} (${item.details.type})\n${rendered}`;
-      }),
-    ].join("\n\n");
-    const actions: ProviderPermissionAction[] = params.options
-      .filter(({ value }) => value === ToolConfirmationOutcome.ProceedOnce || value === ToolConfirmationOutcome.Cancel)
-      .map(({ value, label }) => ({
-        id: value,
-        label,
-        behavior: value === ToolConfirmationOutcome.Cancel ? "deny" : "allow",
-        variant: value === ToolConfirmationOutcome.Cancel ? "secondary" : "primary",
-      }));
-    const plan = params.toolUses.some((item) => item.details.type === "script"
-      ? item.details.calls.some((call) => isPlan(call.confirmation))
-      : isPlan(item.details));
-    const reviewedPlan = plan ? literalReview(text) : undefined;
-    const request: ProviderPermissionRequest = {
-      id: `droid-script-permission-${randomUUID()}`,
-      name: count === 1 ? "Script" : `Droid action batch (${count}, including Script)`,
-      kind: plan ? "plan" : "tool",
-      title: "Review Droid script",
-      description: actions.some((action) => action.behavior === "allow")
-        ? "Approve once to run the complete script and all actions shown below."
-        : "Droid did not offer a supported one-time Script approval. Cancel to stop this request.",
-      input: JSON.parse(JSON.stringify({
-        toolUses: params.toolUses.map(({ toolUse, confirmationType, details }) => ({
-          toolUse: { id: toolUse.id, name: toolUse.name, input: toolUse.input },
-          confirmationType,
-          details,
-        })),
-        ...(reviewedPlan !== undefined ? { plan: reviewedPlan } : {}),
-      })),
-      detail: { type: "plain_text", label: `${count} requested ${count === 1 ? "action" : "actions"}`, text },
-      ...(reviewedPlan !== undefined ? { metadata: { planText: reviewedPlan, batchSize: count } } : {}),
-      actions,
-    };
-    // No default approval and no MCP policy shortcut: the entire script must be
-    // reviewed and the offered ProceedOnce action selected explicitly.
-    return this.waitForPermission(request);
-  };
-
   private waitForPermission(
     request: ProviderPermissionRequest,
     defaultApproval?: ToolConfirmationOutcome.ProceedOnce,
@@ -268,7 +182,7 @@ export class Permissions {
     const actions = request.actions ?? [];
     return new Promise<RequestPermissionHandlerResult>((resolve, reject) => {
       const settle = (outcome: ToolConfirmationOutcome) => {
-        resolve(outcome as Exclude<ToolConfirmationOutcome, ToolConfirmationOutcome.ProceedEdit>);
+        resolve(outcome as Extract<RequestPermissionHandlerResult, string>);
         this.resolved(request.id);
       };
       const cancel = () => {

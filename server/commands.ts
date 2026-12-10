@@ -1,9 +1,5 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import {
-  FACTORY_PROTOCOL_VERSION, LEGACY_FACTORY_API_VERSION,
-  type ListSkillsResult, type StringFramedDroidClientTransport,
-} from "./droid-sdk.cjs";
+import type { ListSkillsResult } from "./droid-sdk.cjs";
 import type { ProviderCommand, ProviderPrompt } from "@getpaseo/plugin/server/provider";
 import type { UsageReport, UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { PROVIDER_ID } from "./identity";
@@ -20,117 +16,9 @@ const customCommandSchema = z.object({
   name: commandName, description: z.string(), argumentHint: z.string().optional(), isExecutable: z.boolean().optional(),
 });
 export type NativeCommand = z.infer<typeof customCommandSchema>;
-const count = z.number().finite().nonnegative();
-const contextBreakdownSchema = z.object({
-  modelId: z.string(), modelDisplayName: z.string(), contextBudget: count, usedTokens: count, freeTokens: count,
-  categories: z.array(z.object({ name: z.string(), tokens: count })),
-});
-export type ContextBreakdown = z.infer<typeof contextBreakdownSchema>;
-const responseSchema = z.object({
-  jsonrpc: z.literal("2.0"), type: z.literal("response"), id: z.string(),
-  factoryApiVersion: z.literal(LEGACY_FACTORY_API_VERSION), factoryProtocolVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
-  result: z.unknown().optional(), error: z.object({ code: z.number(), message: z.string() }).optional(),
-}).refine((value) => Object.hasOwn(value, "result") !== !!value.error);
-
-export interface CommandReadOptions { signal?: AbortSignal; timeoutMs?: number }
-export interface DroidCommandTransport {
-  transport: StringFramedDroidClientTransport;
-  list(options?: CommandReadOptions): Promise<NativeCommand[]>;
-  context(options?: CommandReadOptions): Promise<ContextBreakdown>;
-}
-
-/** Only read-only RPCs missing from DroidSession. Never creates a second SDK client. */
-export function createCommandTransport(base: StringFramedDroidClientTransport): DroidCommandTransport {
-  const prefix = `paseo-command:${randomUUID()}:`;
-  const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; cleanup(): void }>();
-  let receive: ((frame: string) => void) | undefined;
-  let receiveError: ((error: Error) => void) | undefined;
-  let failure: Error | undefined;
-  let errorNotified = false;
-  let closing: Promise<void> | undefined;
-  let startup: string[] = [];
-  let startupBytes = 0;
-  function settle(id: string, value?: unknown, error?: Error) {
-    const request = pending.get(id);
-    if (!request) return;
-    pending.delete(id);
-    request.cleanup();
-    if (error) request.reject(error); else request.resolve(value);
-  }
-  function notifyError() {
-    if (!failure || !receiveError || errorNotified) return;
-    errorNotified = true;
-    try { receiveError(failure); } catch { /* Pending reads and process cleanup still complete. */ }
-  }
-  function fail(error: Error) {
-    failure ??= error;
-    for (const id of [...pending.keys()]) settle(id, undefined, failure);
-    startup = [];
-    startupBytes = 0;
-    notifyError();
-  }
-  const transport: StringFramedDroidClientTransport = {
-    get isConnected() { return !failure && base.isConnected; },
-    async send(frame) { if (failure) throw failure; await base.send(frame); },
-    onMessage(handler) {
-      receive = handler;
-      const frames = startup;
-      startup = [];
-      startupBytes = 0;
-      for (const frame of frames) handler(frame);
-    },
-    onError(handler) { receiveError = handler; notifyError(); },
-    close() {
-      if (closing) return closing;
-      closing = Promise.resolve().then(() => base.close());
-      fail(new Error("Droid command transport was closed."));
-      return closing;
-    },
-  };
-  base.onMessage((frame) => {
-    if (failure) return;
-    let value: unknown;
-    try { value = JSON.parse(frame); } catch { /* Unrelated invalid frames belong to the SDK. */ }
-    if (value && typeof value === "object" && "id" in value && typeof value.id === "string" && value.id.startsWith(prefix) &&
-        ("result" in value || "error" in value)) {
-      const parsed = responseSchema.safeParse(value);
-      if (!parsed.success) settle(value.id, undefined, new Error("Droid returned an invalid command response."));
-      else if (parsed.data.error) settle(value.id, undefined, new Error(`Droid command request failed (code ${parsed.data.error.code}).`));
-      else settle(value.id, parsed.data.result);
-      return; // Includes late replies after cancellation/timeout.
-    }
-    if (receive) receive(frame);
-    else {
-      startupBytes += Buffer.byteLength(frame);
-      if (startupBytes > 32 * 1024 * 1024) {
-        fail(new Error("Droid command startup buffer exceeded its limit."));
-        void transport.close();
-      } else startup.push(frame);
-    }
-  });
-  base.onError(fail);
-  async function read(method: string, options: CommandReadOptions = {}): Promise<unknown> {
-    if (failure) throw failure;
-    if (!base.isConnected) throw new Error("Droid command transport is not connected.");
-    options.signal?.throwIfAborted();
-    const id = `${prefix}${randomUUID()}`;
-    return new Promise((resolve, reject) => {
-      const abort = () => settle(id, undefined, new Error("Droid command request canceled."));
-      const timer = setTimeout(() => settle(id, undefined, new Error("Droid command request timed out.")), options.timeoutMs ?? 5000);
-      pending.set(id, { resolve, reject, cleanup() { clearTimeout(timer); options.signal?.removeEventListener("abort", abort); } });
-      options.signal?.addEventListener("abort", abort, { once: true });
-      if (options.signal?.aborted) { abort(); return; }
-      void Promise.resolve().then(() => pending.has(id) ? base.send(JSON.stringify({
-        jsonrpc: "2.0", type: "request", factoryApiVersion: LEGACY_FACTORY_API_VERSION,
-        factoryProtocolVersion: FACTORY_PROTOCOL_VERSION, id, method, params: {},
-      })) : undefined).catch(() => settle(id, undefined, new Error("Could not send the Droid command request.")));
-    });
-  }
-  return {
-    transport,
-    async list(options) { return z.object({ commands: z.array(customCommandSchema) }).parse(await read("droid.list_commands", options)).commands; },
-    async context(options) { return contextBreakdownSchema.parse(await read("droid.get_context_breakdown", options)); },
-  };
+export interface ContextBreakdown {
+  modelDisplayName: string; contextBudget: number; usedTokens: number; freeTokens: number;
+  categories: ReadonlyArray<{ name: string; tokens: number }>;
 }
 
 export function presentCommands(custom: readonly NativeCommand[], skills: ListSkillsResult["skills"], disableBuiltinSkills = false): ProviderCommand[] {

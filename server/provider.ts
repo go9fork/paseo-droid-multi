@@ -1,11 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  createSession,
-  resumeSession,
-  listModels,
-  withJsonRpcCodec,
-  COMPACTION_TIMEOUT,
-  SessionReplacementError,
+  startDaemon,
+  ConnectionClosedError,
   TimeoutError as DroidTimeoutError,
   type DroidSession,
   type DroidMcpServerConfig,
@@ -30,22 +26,20 @@ import {
   type ProviderCommand,
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
-import { createDroidTransport, withDroidDeadline } from "./transport";
+import { DaemonPool, FileDaemonRecordStore, type DaemonHandle, type DaemonSpec } from "./daemon";
 import { DroidTimeline } from "./timeline";
 import { Permissions } from "./permissions";
 import { modeSettings, presentCatalog, configState, reasoning } from "./catalog";
 import { preparePrompt, type PreparedPrompt } from "./attachments";
-import { createSteeringTransport, SteeringRejectedError } from "./steering";
-import { createPermissionCompatibilityTransport } from "./permission-compatibility";
 import { updateSessionSettings, DroidSettingsTimeoutError } from "./settings";
 import { TimelinePersistence } from "./persistence";
 import { droidErrorMessage } from "./errors";
 import { resolveApiKeyEnv } from "./secrets";
-import { DEFAULT_ACCOUNT, snapshotDirectory, type DroidAccount } from "./accounts";
+import { DEFAULT_ACCOUNT, daemonRecordPath, snapshotDirectory, type DroidAccount } from "./accounts";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { observeSession, type NativeUpdate, type NativeCompletion } from "./session-events";
 import {
-  createCommandTransport, presentCommands, selectedCommand, supportsCommands, builtinCommands,
+  presentCommands, selectedCommand, supportsCommands, builtinCommands,
   formatContext, readSessionLimits, type NativeCommand,
 } from "./commands";
 
@@ -55,14 +49,10 @@ const optionsSchema = z.object({
   disabledToolIds: z.array(z.string()).optional(),
 }).strict();
 type OpenInput = Extract<ProviderInput, { type: "session.open" }>;
-type Transport = Awaited<ReturnType<typeof createDroidTransport>>;
 export interface DroidDependencies {
-  createSession: typeof createSession;
-  resumeSession: typeof resumeSession;
-  listModels: typeof listModels;
-  transport: typeof createDroidTransport;
-  codec?: typeof withJsonRpcCodec;
-  steering?: typeof createSteeringTransport;
+  /** Builds the daemon pool, which otherwise starts one `droid daemon` per key. The connection closes it. */
+  createPool?: () => DaemonPool;
+  start?: typeof startDaemon;
   preparePrompt?: typeof preparePrompt;
   /** Telemetry must never close a healthy session when a stats RPC stalls. */
   contextTimeoutMs?: number;
@@ -71,14 +61,17 @@ export interface DroidDependencies {
   usageReplayDelaysMs?: readonly number[];
   snapshotStore?: SnapshotStore;
   version?: (launch: ProviderLaunch) => Promise<string | undefined>;
-  commands?: typeof createCommandTransport;
   /** 把 FACTORY_API_KEY 里的 keychain:/env:/file:/cmd: 引用解析成真实 key。 */
   resolveEnv?: typeof resolveApiKeyEnv;
   limits?: (env: Readonly<Record<string, string>>, source: undefined, account: DroidAccount) => Promise<string>;
   commandTimeoutMs?: number;
   compactionTimeoutMs?: number;
+  /** Bounds model discovery and opening a session; a slow daemon must not hang a request forever. */
+  openTimeoutMs?: number;
+  interruptTimeoutMs?: number;
 }
-const defaults: DroidDependencies = { createSession, resumeSession, listModels, transport: createDroidTransport };
+const defaults: DroidDependencies = {};
+const COMPACTION_TIMEOUT_MS = 300_000;
 
 export function createDroidProvider(deps: DroidDependencies = defaults, account: DroidAccount = DEFAULT_ACCOUNT): ProviderRegistration {
   return {
@@ -88,18 +81,19 @@ export function createDroidProvider(deps: DroidDependencies = defaults, account:
     icon: "icon.svg",
     command: ["droid"],
     async status({ launch: configured }) {
-      if (!configured) return { available: false, diagnostic: "Install Droid and run `droid` once to sign in." };
+      if (!configured) return { available: false, diagnostic: "Install Droid, then add a Factory API key for this account." };
       let launch: ProviderLaunch;
       try { launch = await withResolvedKey(configured, deps); }
       catch (error) { return { available: false, diagnostic: (error as Error).message }; }
+      if (!launch.env.FACTORY_API_KEY?.trim()) return { available: false, diagnostic: "Add a Factory API key for this account. The Droid SDK no longer uses the CLI login." };
       try {
         const { stdout } = await execCommand(launch.command, [...launch.args, "--version"], { env: launch.env, timeout: 5000, maxBuffer: 8192 });
         const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(stdout);
         if (!version) return { available: false, diagnostic: "Droid returned an unrecognized version." };
-        return Number(version[1]) > 0 || Number(version[2]) >= 244
-          ? { available: true } : { available: false, diagnostic: `Update Droid: found ${version[0]}, need 0.244.0 or later for steering and attachments.` };
+        return Number(version[1]) >= 1
+          ? { available: true } : { available: false, diagnostic: `Update Droid: found ${version[0]}, need 1.0.0 or later.` };
       } catch {
-        return { available: false, diagnostic: "Cannot launch Droid. Check the provider command and sign in with `droid`." };
+        return { available: false, diagnostic: "Cannot launch Droid. Check the provider command." };
       }
     },
     async connect(request) {
@@ -136,9 +130,7 @@ interface Slot {
   id: string;
   config: ProviderSessionConfig;
   native?: DroidSession;
-  transport?: Transport;
-  steering?: ReturnType<typeof createSteeringTransport>;
-  commands?: ReturnType<typeof createCommandTransport>;
+  daemon?: DaemonHandle;
   commandList: ProviderCommand[];
   customCommands: NativeCommand[];
   skills: Awaited<ReturnType<DroidSession["listSkills"]>>["skills"];
@@ -181,15 +173,31 @@ interface Slot {
 }
 
 function connection(launch: ProviderLaunch, capabilities: readonly string[], deps: DroidDependencies, commandsRequested: boolean, account: DroidAccount): ProviderConnection {
-  const codec = deps.codec ?? withJsonRpcCodec;
+  const pool = deps.createPool?.() ?? new DaemonPool(new FileDaemonRecordStore(daemonRecordPath(account.id)), deps.start ? { start: deps.start } : {});
   const sessions = new Map<string, Slot>();
   const listeners = new Set<(event: ProviderEvent) => void>();
   // Coalesce overlapping discoveries only. Completed catalogs must not make a
   // later session inherit an old model list or multiplier indefinitely.
   const catalogs = new Map<string, Promise<ProviderCatalog>>();
-  const catalogTransports = new Set<Transport>();
   const snapshotStore = deps.snapshotStore ?? new FileSnapshotStore(snapshotDirectory(account.id));
   let closed = false;
+  const stopWatchingDaemons = pool.onLost((handle) => {
+    for (const slot of sessions.values())
+      if (slot.daemon === handle) void enqueue(slot, () => failRuntime(slot, new Error("Droid daemon stopped; reopen the session to continue.")));
+  });
+  async function daemonSpec(sessionEnv?: Readonly<Record<string, string>>): Promise<DaemonSpec> {
+    const { FACTORY_API_KEY, ...env } = await (deps.resolveEnv ?? resolveApiKeyEnv)({ ...launch.env, ...sessionEnv });
+    if (!FACTORY_API_KEY?.trim()) throw new Error("This Droid account has no API key. Add one in the account settings; the Droid SDK no longer uses the CLI login.");
+    if (launch.args.length) throw new Error("The Droid SDK starts droid itself; set the provider command to the droid executable without extra arguments.");
+    return { execPath: launch.command, apiKey: FACTORY_API_KEY.trim(), env };
+  }
+  async function daemon(sessionEnv?: Readonly<Record<string, string>>): Promise<DaemonHandle> {
+    return pool.acquire(await daemonSpec(sessionEnv));
+  }
+  /** A closed daemon connection cannot recover; forget it so the next request starts a fresh daemon. */
+  function noteFailure(handle: DaemonHandle | undefined, error: unknown) {
+    if (handle && error instanceof ConnectionClosedError) pool.drop(handle, error);
+  }
   function emit(event: ProviderEvent) {
     if (!closed) for (const listener of listeners) listener(event);
   }
@@ -361,22 +369,10 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     cancelUsageReplays(slot);
     slot.permissions.cancelAll();
     slot.turnInput?.abort(error);
-    slot.steering?.cancelPending(error);
-    await slot.transport?.close();
+    // Ending the native session also ends an in-flight stream iterator.
+    await closeNative(slot.native);
     if (slot.turn) await finishTurn(slot, slot.turn, { state: "failed", error: { message: error.message } });
     emit({ type: "session.runtime_failed", sessionId: slot.id, error: { message: error.message } });
-  }
-  function watchTransport(slot: Slot, transport: Transport): Transport {
-    return {
-      get isConnected() { return transport.isConnected; },
-      send: (value) => transport.send(value), onMessage: (handler) => transport.onMessage(handler), close: () => transport.close(),
-      onError(handler) { transport.onError((error) => {
-        try { handler(error); }
-        finally {
-          if (!slot.closing && !closed) void enqueue(slot, () => failRuntime(slot, new Error("Droid process connection failed; reopen the session to continue.")));
-        }
-      }); },
-    };
   }
   function publishUsage(slot: Slot, update: ProviderUsage, turnId?: string) {
     // Paseo replaces lastUsage rather than merging patches. Keep context and
@@ -426,18 +422,17 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (!Number.isFinite(stats.limit) || stats.limit <= 0 || !Number.isFinite(stats.used) || stats.used < 0) return;
     publishUsage(slot, { contextWindowMaxTokens: stats.limit, contextWindowUsedTokens: stats.used });
   }
-  async function catalog(cwd?: string, env: Readonly<Record<string, string>> = {}): Promise<ProviderCatalog> {
+  async function catalog(env: Readonly<Record<string, string>> = {}): Promise<ProviderCatalog> {
     // The launch is fixed for this connection, but session overlays can select
     // another Factory account/configuration. Do not share those discoveries.
-    const key = createHash("sha256").update(JSON.stringify([cwd ?? "", Object.entries(env).sort(([a], [b]) => a.localeCompare(b))])).digest("hex");
+    const key = createHash("sha256").update(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)))).digest("hex");
     let pending = catalogs.get(key);
     if (!pending) {
       pending = (async () => {
-        const transport = await deps.transport(launch, { cwd, env });
-        catalogTransports.add(transport);
-        if (closed) { await transport.close(); catalogTransports.delete(transport); throw new Error("Droid connection is closed"); }
-        try { return presentCatalog(await withDroidDeadline(transport, () => deps.listModels({ transport: codec(transport) }))); }
-        finally { await transport.close(); catalogTransports.delete(transport); }
+        const handle = await daemon(env);
+        if (closed) throw new Error("Droid connection is closed");
+        try { return presentCatalog(await withDeadline(() => handle.droid.models.list(), deps.openTimeoutMs ?? 30_000, "Droid model discovery timed out. Check the API key and connection.")); }
+        catch (error) { noteFailure(handle, error); throw error; }
       })();
       catalogs.set(key, pending);
       const current = pending;
@@ -454,13 +449,14 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     });
   }
   async function refreshCommands(slot: Slot): Promise<void> {
-    if (!slot.commands || !slot.native || closed || slot.closing || slot.failed) return;
+    if (!capabilities.includes("prompt.command") || !slot.native || !slot.daemon || closed || slot.closing || slot.failed) return;
     if (slot.commandDiscovery) return slot.commandDiscovery;
     const native = slot.native;
+    const droid = slot.daemon.droid;
     const work = (async () => {
       const options = { signal: slot.lifetime.signal, timeoutMs: deps.commandTimeoutMs ?? 5000 };
       const [custom, skills] = await Promise.allSettled([
-        slot.commands!.list(options),
+        commandWait(() => droid.commands.list(native.id), options.signal, options.timeoutMs),
         commandWait(() => native.listSkills(), options.signal, options.timeoutMs),
       ]);
       if (slot.native !== native || closed || slot.closing || slot.failed) return;
@@ -506,7 +502,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       let abortCatalog: (() => void) | undefined;
       try {
         slot.catalog = await Promise.race([
-          catalog(input.config.cwd, input.config.env),
+          catalog(input.config.env),
           new Promise<never>((_resolve, reject) => {
             abortCatalog = () => reject(new Error("Droid session closed while refreshing models."));
             slot.lifetime.signal.addEventListener("abort", abortCatalog, { once: true });
@@ -519,35 +515,40 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       if (closed || slot.closing) throw new Error("Session closed while opening");
       if (input.config.model && !slot.catalog.models.some((model) => model.id === input.config.model || model.aliases?.includes(input.config.model!)))
         throw new Error(`Droid model "${input.config.model}" is unavailable in the refreshed catalog. Choose an available model and retry.`);
-      slot.transport = await deps.transport(launch, { cwd: input.config.cwd, env: { ...input.config.env } });
-      if (closed || slot.closing) { await slot.transport.close(); throw new Error("Session closed while opening"); }
-      slot.transport = watchTransport(slot, slot.transport);
-      slot.transport = createPermissionCompatibilityTransport(slot.transport, slot.permissions.scriptPermissionHandler).transport;
-      slot.steering = (deps.steering ?? createSteeringTransport)(slot.transport);
-      slot.transport = slot.steering.transport;
-      if (capabilities.includes("prompt.command")) {
-        slot.commands = (deps.commands ?? createCommandTransport)(slot.transport);
-        slot.transport = slot.commands.transport;
-      }
+      slot.daemon = await daemon(input.config.env);
+      if (closed || slot.closing) throw new Error("Session closed while opening");
       const runtime = {
-        transport: codec(slot.transport),
-        abortSignal: slot.lifetime.signal,
         permissionHandler: slot.permissions.permissionHandler,
         askUserHandler: slot.permissions.askUserHandler,
         mcpServers: mcpServers(input.config.mcpServers),
         ...options,
       };
+      const sessionsApi = slot.daemon.droid.sessions;
+      const opening = persistence
+        ? sessionsApi.resume(persistence.nativeSessionId, runtime)
+        : sessionsApi.create({ ...runtime, cwd: input.config.cwd, modelId: input.config.model,
+          ...modeSettings(input.config.mode), reasoningEffort: reasoning(input.config.thinkingOption),
+          systemPrompt: input.config.systemPrompt ? { type: "preset", preset: "droid", append: input.config.systemPrompt } : undefined,
+        });
       try {
-        slot.native = await withDroidDeadline(slot.transport, () => persistence
-          ? deps.resumeSession(persistence.nativeSessionId, runtime)
-          : deps.createSession({ ...runtime, cwd: input.config.cwd, modelId: input.config.model,
-            ...modeSettings(input.config.mode), reasoningEffort: reasoning(input.config.thinkingOption),
-            systemPrompt: input.config.systemPrompt ? { type: "preset", preset: "droid", append: input.config.systemPrompt } : undefined,
-          }));
+        const closedDuringOpen = new Promise<never>((_resolve, reject) => {
+          const abort = () => reject(new Error("Session closed while opening"));
+          slot.lifetime.signal.addEventListener("abort", abort, { once: true });
+          if (slot.lifetime.signal.aborted) abort();
+        });
+        void closedDuringOpen.catch(() => {});
+        try { slot.native = await withDeadline(() => Promise.race([opening, closedDuringOpen]), deps.openTimeoutMs ?? 30_000, "Droid initialization timed out. Check the API key and connection."); }
+        catch (error) {
+          // A session the daemon finishes opening later must not stay attached.
+          void opening.then((late) => closeNative(late), () => {});
+          noteFailure(slot.daemon, error);
+          throw error;
+        }
         if (closed || slot.closing) throw new Error("Session closed while opening");
         subscribeNative(slot as Slot & { native: DroidSession });
         if (persistence) {
-          await withDroidDeadline(slot.transport, () => slot.native!.updateSettings({ modelId: input.config.model, reasoningEffort: reasoning(input.config.thinkingOption), ...modeSettings(input.config.mode) }));
+          await withDeadline(() => slot.native!.updateSettings({ modelId: input.config.model, reasoningEffort: reasoning(input.config.thinkingOption), ...modeSettings(input.config.mode) }),
+            deps.openTimeoutMs ?? 30_000, "Droid settings update timed out while restoring the session.");
           for (const value of persistence.items) slot.items.set(value.id, value);
         }
         if (closed || slot.closing) throw new Error("Session closed while opening");
@@ -573,7 +574,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         slot.closing = true;
         slot.unsubscribe?.();
         slot.unsubscribe = undefined;
-        await slot.transport.close();
+        await closeNative(slot.native);
         throw error;
       }
     })();
@@ -608,14 +609,19 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     assertSteeringToolAdmission(slot, request);
     // Only an acknowledged update is a sent user message. A missing ACK is
     // different from an explicit native rejection and is labeled separately.
-    try { await slot.steering!.steer(prepared.text, { ...prepared.options, messageId: request.clientMessageId, signal }); }
-    catch (error) {
-      if (!(error instanceof SteeringRejectedError)) {
+    try {
+      await commandWait(() => slot.native.queueMessage(prepared.text, { images: prepared.options.images, files: prepared.options.files }),
+        signal, deps.commandTimeoutMs ?? 10_000);
+    } catch (error) {
+      // An abort after the request was sent leaves delivery just as uncertain as a missing ACK.
+      const aborted = signal.aborted;
+      const unconfirmed = aborted || error instanceof CommandTimeoutError || error instanceof DroidTimeoutError || error instanceof ConnectionClosedError;
+      if (unconfirmed) {
         item(slot, { type: "notification", id: `paseo:steer-unconfirmed:${request.clientMessageId}`, level: "warning",
           message: `Droid did not acknowledge this steering update. Delivery is unconfirmed; it may already be in native history.\n\n${prepared.timelineText}` });
         await save(slot);
       }
-      if (!(error instanceof SteeringRejectedError) && slot.activeTurnId !== expectedTurnId && !slot.interrupting && !slot.closing)
+      if (aborted || (unconfirmed && slot.activeTurnId !== expectedTurnId && !slot.interrupting && !slot.closing))
         throw new Error("The Droid turn ended before steering was acknowledged. The message may already be in Droid history; send a new prompt to continue.");
       throw error;
     }
@@ -657,7 +663,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (slot.busy || slot.interrupting) throw new Error("Droid is already working; use Steer or stop the active turn before sending another message");
     if (command) {
       if (slot.permissions.hasPending()) throw new Error("Resolve the pending Droid permission or question before running a command.");
-      if (!slot.commands || !slot.commandList.some((entry) => entry.name.toLowerCase() === command.name.toLowerCase()))
+      if (!capabilities.includes("prompt.command") || !slot.commandList.some((entry) => entry.name.toLowerCase() === command.name.toLowerCase()))
         throw new Error(`Unknown or unavailable Droid command: /${command.name}`);
       if (builtinCommands.some((entry) => entry.name === command.name.toLowerCase())) {
         const work = runBuiltin(slot, request, command);
@@ -705,6 +711,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         }
         if (!terminal) throw new Error(slot.closing ? "Droid session closed" : "Droid stream ended without a result");
       } catch (error) {
+        noteFailure(slot.daemon, error);
         if (!terminal) {
           turn.outcome = { state: slot.closing || slot.interrupting ? "canceled" : "failed", error: { message: message(error) } };
         }
@@ -733,36 +740,28 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         await slot.saveWork;
         await slot.eventWork;
         controller.signal.throwIfAborted();
-        let successor: Awaited<ReturnType<DroidSession["compact"]>>;
+        let removedCount: number;
         let compactionStarted = false;
         try {
-          successor = await commandWait(async () => {
+          ({ removedCount } = await commandWait(async () => {
             compactionStarted = true;
-            const outcome = await slot.native.compact(command.arguments ? { customInstructions: command.arguments } : undefined);
-            if (controller.signal.aborted || slot.closing || slot.failed || closed) {
-              await outcome.session.close().catch(() => {});
-              throw new Error("Droid session closed during compaction.");
-            }
-            return outcome;
-          }, controller.signal, deps.compactionTimeoutMs ?? COMPACTION_TIMEOUT);
+            return slot.native.compact(command.arguments ? { customInstructions: command.arguments } : undefined);
+          }, controller.signal, deps.compactionTimeoutMs ?? COMPACTION_TIMEOUT_MS));
         } catch (error) {
-          if (compactionStarted && (error instanceof CommandTimeoutError || error instanceof DroidTimeoutError || controller.signal.aborted ||
-              (error instanceof SessionReplacementError && error.rollbackFailed)))
+          if (compactionStarted && (error instanceof CommandTimeoutError || error instanceof DroidTimeoutError || controller.signal.aborted))
             await failRuntime(slot, new Error("Droid compaction could not be confirmed; reopen the session before continuing."));
           throw error;
         }
-        slot.native = successor.session;
-        subscribeNative(slot);
         slot.contextRevision++;
-        slot.itemRevision++; // Identity changes are a persistence checkpoint too.
+        slot.itemRevision++; // The compacted history is a persistence checkpoint too.
         slot.nextNativeTurnId = undefined;
         slot.completedNativeTurns.clear();
         emit({ type: "session.config", sessionId: slot.id, config: configState(slot.native, slot.catalog) });
         await refreshContext(slot);
         await refreshCommands(slot);
-        text = `Conversation compacted. Removed ${successor.removedCount} earlier messages.`;
+        text = `Conversation compacted. Removed ${removedCount} earlier messages.`;
       } else if (name === "context") {
-        const value = await slot.commands!.context({ signal: controller.signal, timeoutMs: deps.commandTimeoutMs ?? 5000 });
+        const value = await commandWait(() => slot.daemon!.droid.sessions.getContextBreakdown(slot.native.id), controller.signal, deps.commandTimeoutMs ?? 5000);
         text = formatContext(value);
         await refreshContext(slot);
       } else {
@@ -790,12 +789,10 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     cancelUsageReplays(slot);
     slot.permissions.close();
     slot.turnInput?.abort(new Error("Droid session closed"));
-    slot.steering?.cancelPending(new Error("Droid session closed"));
     slot.lifetime.abort(new Error("Droid session closed"));
-    // Closing transport also rejects an in-flight init/stream and bounds shutdown.
-    await slot.transport?.close();
-    await slot.opening?.catch(() => {});
-    await slot.native?.close().catch(() => {});
+    // Ending the native session also rejects an in-flight stream and bounds shutdown.
+    // An open still waiting for the daemon notices the closing flag and ends its own session.
+    await closeNative(slot.native);
     await slot.task;
     await slot.commandWork?.catch(() => {});
     await enqueue(slot, async () => { if (slot.turn) await finishTurn(slot, slot.turn, { state: "canceled" }); });
@@ -805,7 +802,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
   async function dispatch(input: ProviderInput) {
     requireProviderCapabilities(capabilities, input);
     switch (input.type) {
-      case "catalog": emit({ type: "catalog", requestId: input.requestId, catalog: await catalog(input.cwd) }); return;
+      case "catalog": emit({ type: "catalog", requestId: input.requestId, catalog: await catalog() }); return;
       case "session.open": return open(input);
       case "session.prompt": return prompt(get(input.sessionId), input.prompt);
       case "session.permission": get(input.sessionId).permissions.respond(input.permissionId, input.response); return;
@@ -823,13 +820,19 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         }
         slot.interrupting = true;
         slot.turnInput?.abort(new Error("Droid turn interrupted"));
-        slot.steering?.cancelPending(new Error("Droid turn interrupted"));
         slot.permissions.cancelAll();
-        try { await withDroidDeadline(slot.transport!, async () => {
-          await slot.native.interrupt();
-          await slot.task;
-          await enqueue(slot, async () => { if (slot.turn) await finishTurn(slot, slot.turn, { state: "canceled" }); });
-        }, 10000); }
+        try {
+          await withDeadline(async () => {
+            await slot.native.interrupt();
+            await slot.task;
+            await enqueue(slot, async () => { if (slot.turn) await finishTurn(slot, slot.turn, { state: "canceled" }); });
+          }, deps.interruptTimeoutMs ?? 10_000, "Droid did not stop in time. Reopen the session to continue.");
+        } catch (error) {
+          // An unconfirmed interrupt leaves the turn in an unknown state.
+          noteFailure(slot.daemon, error);
+          await failRuntime(slot, error instanceof Error ? error : new Error(String(error)));
+          throw error;
+        }
         finally { slot.interrupting = false; }
         break;
       }
@@ -837,7 +840,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         const slot = get(input.sessionId);
         if (slot.busy) throw new Error("Stop the active Droid turn before changing settings");
         slot.busy = true;
-        try { await updateSessionSettings(slot.native, slot.transport!, input.changes, deps.settingsTimeoutMs); }
+        try { await updateSessionSettings(slot.native, input.changes, deps.settingsTimeoutMs); }
         catch (error) {
           if (error instanceof DroidSettingsTimeoutError) {
             await closeSlot(slot);
@@ -885,10 +888,9 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     async close() {
       if (closed) return;
       closed = true;
-      await Promise.allSettled([
-        ...[...sessions.values()].map(closeSlot),
-        ...[...catalogTransports].map((transport) => transport.close()),
-      ]);
+      stopWatchingDaemons();
+      await Promise.allSettled([...sessions.values()].map(closeSlot));
+      await pool.close();
       listeners.clear();
     },
   };
@@ -900,6 +902,28 @@ async function withResolvedKey(launch: ProviderLaunch, deps: DroidDependencies):
 }
 
 function message(error: unknown): string { return droidErrorMessage(error); }
+
+/** Ending a session must never block shutdown or failure handling for long. */
+async function closeNative(native: DroidSession | undefined): Promise<void> {
+  if (!native) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      native.close().catch(() => {}),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, 2000); }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+async function withDeadline<T>(operation: () => Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs); }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
+}
 
 async function droidVersion(launch: ProviderLaunch): Promise<string> {
   return (await execCommand(launch.command, [...launch.args, "--version"], { env: launch.env, timeout: 5000, maxBuffer: 8192 })).stdout;
