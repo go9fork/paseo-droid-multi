@@ -152,8 +152,7 @@ async function save(input: SaveInput, deps: AdminDependencies): Promise<SaveResu
   }
 
   if (input.create) {
-    const reserved = [...Object.keys(providers), ...(await deps.state.reservedIds())];
-    suffix = nextSuffix(reserved);
+    suffix = nextSuffix([...Object.keys(providers), ...(await deps.state.usedIds())]);
   }
   const id = providerId(suffix);
 
@@ -167,8 +166,6 @@ async function save(input: SaveInput, deps: AdminDependencies): Promise<SaveResu
   }
 
   const label = rawLabel.trim() || (email ? emailName(email) : "") || `Droid ${suffix}`;
-  // Reserved before the config entry exists, so the number is never handed out twice.
-  await deps.state.reserve(id);
   // 提交整条记录：宿主按 provider 合并还是整体替换都不会丢掉 command、enabled 等其他字段。
   // The email is only a display hint; the old one belongs to the old key, so it is replaced rather than kept.
   const { description: oldDescription, ...rest } = existing ?? {};

@@ -79,15 +79,12 @@ test("失败后短时间内列表不重试，保存时总会重试，成功后�
   assert.equal(called, 2, "保存成功后的结果已被列表复用");
 });
 
-test("账号状态：reserve 建出目录，目录一旦出现就保留为已占用编号，其他目录不算", async () => {
+test("账号状态：只把有状态目录的账号算作用过，其他目录不算", async () => {
   const home = await mkdtemp(join(tmpdir(), "droid-multi-state-"));
   try {
     const state = fileAccountState(home);
-    assert.deepEqual(await state.reservedIds(), []);
-    await state.reserve("droid-multi-1");
-    await state.reserve("droid-multi-2");
-    await state.reserve("droid-multi-2");
-    await mkdir(join(home, "plugin-state", "droid-native"), { recursive: true });
-    assert.deepEqual((await state.reservedIds()).sort(), ["droid-multi-1", "droid-multi-2"]);
+    assert.deepEqual(await state.usedIds(), []);
+    for (const name of ["droid-multi-1", "droid-multi-b", "droid-native"]) await mkdir(join(home, "plugin-state", name), { recursive: true });
+    assert.deepEqual((await state.usedIds()).sort(), ["droid-multi-1", "droid-multi-b"]);
   } finally { await rm(home, { recursive: true, force: true }); }
 });

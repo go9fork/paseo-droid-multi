@@ -1,4 +1,4 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ACCOUNT_ID, paseoHome } from "./accounts";
 import { resolveSecret } from "./secrets";
@@ -6,12 +6,12 @@ import { CLIENT_HEADERS, GLOBAL_ORIGIN, customBackend } from "./usage";
 import { PROVIDER_ID } from "./identity";
 
 /**
- * Which account ids have ever been handed out. A directory under plugin-state is created for every
- * account and never removed, so deleting an account from the config does not free its number.
+ * Ids of accounts that have actually been used. Starting an account creates its directory under
+ * plugin-state (daemon records, snapshots) and nothing removes it, so an id with sessions behind it
+ * is never handed out again. An account deleted before it ran leaves nothing behind and its number is free.
  */
 export interface AccountState {
-  reservedIds(): Promise<string[]>;
-  reserve(id: string): Promise<void>;
+  usedIds(): Promise<string[]>;
 }
 
 export type ProfileLookup = { status: "ok"; email: string } | { status: "rejected" } | { status: "unavailable" };
@@ -29,19 +29,16 @@ export type ProfileLookupFn = (request: LookupRequest) => Promise<ProfileLookup>
 
 export function fileAccountState(home = paseoHome()): AccountState {
   return {
-    async reservedIds() {
+    async usedIds() {
       try {
         return (await readdir(join(home, "plugin-state"), { withFileTypes: true }))
           .filter((entry) => entry.isDirectory() && ACCOUNT_ID.test(entry.name)).map((entry) => entry.name);
       } catch { return []; }
     },
-    async reserve(id) {
-      await mkdir(join(home, "plugin-state", id), { recursive: true });
-    },
   };
 }
 
-/** Next unused numeric suffix. Counts every id in the config and every id that has ever had state, so deleting an account never frees its number. */
+/** Next unused numeric suffix: above every id in the config and every id that has run before. */
 export function nextSuffix(ids: readonly string[]): string {
   let highest = 0;
   for (const id of ids) {

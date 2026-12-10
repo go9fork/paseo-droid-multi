@@ -9,11 +9,11 @@ import type { LookupRequest, ProfileLookup } from "./account-profile";
 
 type Providers = Record<string, unknown>;
 
-interface Options { providers?: Providers; platform?: string; keychain?: string[]; reserved?: string[]; lookup?: (request: LookupRequest) => ProfileLookup }
+interface Options { providers?: Providers; platform?: string; keychain?: string[]; used?: string[]; lookup?: (request: LookupRequest) => ProfileLookup }
 
 function fake(options: Options = {}) {
   const providers: Providers = { ...(options.providers ?? {}) };
-  const reserved = new Set(options.reserved ?? []);
+  const used = new Set(options.used ?? []);
   const patches: unknown[] = [];
   const lookups: LookupRequest[] = [];
   const deps: AdminDependencies = {
@@ -29,12 +29,11 @@ function fake(options: Options = {}) {
     },
     keychainExists: async (service) => (options.keychain ?? []).includes(service),
     state: {
-      reservedIds: async () => [...reserved],
-      reserve: async (id) => { reserved.add(id); },
+      usedIds: async () => [...used],
     },
     lookupProfile: async (request) => { lookups.push(request); return options.lookup?.(request) ?? { status: "unavailable" }; },
   };
-  return { deps, patches, providers, reserved, lookups };
+  return { deps, patches, providers, used, lookups };
 }
 
 const found = (email: string) => () => ({ status: "ok", email }) as const;
@@ -88,19 +87,17 @@ test("列出账号：查询失败不影响列表", async () => {
 const base = { create: true } as const;
 
 test("新建账号只填 key：编号自动分配，显示名取邮箱 @ 前面的部分，邮箱写在配置条目里", async () => {
-  const { deps, patches, reserved, lookups } = fake({ lookup: found("jane.doe@example.com") });
+  const { deps, patches, lookups } = fake({ lookup: found("jane.doe@example.com") });
   const result = await saveAccount({ ...base, keyMode: "inline", value: " fk-real-key " }, deps);
   assert.deepEqual(result, { ok: true, id: "droid-multi-1", label: "jane.doe" });
   assert.deepEqual(patches, [{ providers: { "droid-multi-1": { label: "jane.doe", description: "jane.doe@example.com", env: { FACTORY_API_KEY: "fk-real-key" } } } }]);
-  assert.deepEqual([...reserved], ["droid-multi-1"]);
   assert.deepEqual(lookups.map((l) => [l.key, l.cached]), [["fk-real-key", false]]);
 });
 
-test("新建账号：查不到邮箱时显示名退回 Droid <编号>，不写 description，仍然保存并占用编号", async () => {
-  const { deps, patches, reserved } = fake();
+test("新建账号：查不到邮箱时显示名退回 Droid <编号>，不写 description，仍然保存", async () => {
+  const { deps, patches } = fake();
   assert.deepEqual(await saveAccount({ ...base, keyMode: "inline", value: "fk" }, deps), { ok: true, id: "droid-multi-1", label: "Droid 1" });
   assert.deepEqual(patches, [{ providers: { "droid-multi-1": { label: "Droid 1", env: { FACTORY_API_KEY: "fk" } } } }]);
-  assert.deepEqual([...reserved], ["droid-multi-1"]);
 });
 
 test("新建账号：用户若传了显示名就用它，传入的账号标识被忽略", async () => {
@@ -110,16 +107,22 @@ test("新建账号：用户若传了显示名就用它，传入的账号标识�
 });
 
 test("编号只增不减：跳过配置里和曾经用过的编号，删除账号后也不会复用", async () => {
-  const mixed = fake({ providers: { "droid-multi-a": {}, "droid-multi-1": {}, "droid-multi-3": {} }, reserved: ["droid-multi-7"] });
+  const mixed = fake({ providers: { "droid-multi-a": {}, "droid-multi-1": {}, "droid-multi-3": {} }, used: ["droid-multi-7"] });
   assert.equal((await saveAccount({ ...base, keyMode: "inline", value: "k" }, mixed.deps) as { id: string }).id, "droid-multi-8");
 
-  const { deps } = fake();
+  const { deps, used } = fake();
   const first = await saveAccount({ ...base, keyMode: "inline", value: "k" }, deps);
   const second = await saveAccount({ ...base, keyMode: "inline", value: "k" }, deps);
   assert.deepEqual([first, second].map((r) => r.ok && r.id), ["droid-multi-1", "droid-multi-2"]);
+  // 建错后马上删掉：没有任何会话挂在这个编号上，下一个账号可以直接用它。
   await removeAccount({ suffix: "2" }, deps);
-  const third = await saveAccount({ ...base, keyMode: "inline", value: "k" }, deps);
-  assert.equal(third.ok && third.id, "droid-multi-3");
+  const retried = await saveAccount({ ...base, keyMode: "inline", value: "k" }, deps);
+  assert.equal(retried.ok && retried.id, "droid-multi-2");
+  // 用过的账号（留下了状态目录）删除后，编号不再复用。
+  used.add("droid-multi-2");
+  await removeAccount({ suffix: "2" }, deps);
+  const next = await saveAccount({ ...base, keyMode: "inline", value: "k" }, deps);
+  assert.equal(next.ok && next.id, "droid-multi-3");
 });
 
 test("同时新建多个账号也不会拿到同一个编号", async () => {
@@ -181,7 +184,6 @@ test("新建必须给出 key；编辑可以保持不变", async () => {
   const created = fake();
   assert.deepEqual(await saveAccount({ ...base, keyMode: "keep" }, created.deps), { ok: false, field: "value", code: "required" });
   assert.deepEqual(created.patches, []);
-  assert.deepEqual([...created.reserved], []);
 });
 
 test("编辑账号：保留 command、enabled 等其他字段、其他 env 变量和已保存的邮箱，不再查询", async () => {
@@ -259,11 +261,10 @@ test("拒绝非法输入，返回错误码且不写任何东西", async () => {
     [{ keyMode: "keychainRef", service: "bad name" }, "service", "hasSpace"],
   ];
   for (const [input, field, code] of cases) {
-    const { deps, patches, reserved } = fake();
+    const { deps, patches } = fake();
     const result = await saveAccount({ ...input, create: true }, deps);
     assert.deepEqual([result.ok, "field" in result && result.field, "code" in result && result.code], [false, field, code], JSON.stringify(input));
     assert.deepEqual(patches, []);
-    assert.equal(reserved.size, 0, "失败的新建不能占用编号");
   }
 });
 
@@ -273,15 +274,14 @@ test("非 macOS 不能引用钥匙串，不修改配置", async () => {
   assert.deepEqual(linux.patches, []);
 });
 
-test("删除账号：只能删除存在的账号，状态目录保留以免编号被复用", async () => {
-  const { deps, patches, reserved } = fake({ providers: { "droid-multi-b": { label: "x" } }, reserved: ["droid-multi-b"] });
+test("删除账号：只能删除存在的账号", async () => {
+  const { deps, patches } = fake({ providers: { "droid-multi-b": { label: "x" } } });
   assert.equal((await removeAccount({ suffix: "" }, deps)).ok, false);
   assert.equal((await removeAccount({ suffix: "zz" }, deps)).ok, false);
   assert.equal((await removeAccount({ suffix: "B!" }, deps)).ok, false);
   assert.deepEqual(patches, []);
   assert.deepEqual(await removeAccount({ suffix: "b" }, deps), { ok: true, id: "droid-multi-b" });
   assert.deepEqual(patches, [{ removeProviders: ["droid-multi-b"] }]);
-  assert.deepEqual([...reserved], ["droid-multi-b"]);
 });
 
 test("真实钥匙串：keychainItemExists 只判断条目是否存在", { skip: process.platform !== "darwin" }, async () => {
