@@ -29,6 +29,13 @@ test("missing or invalid multipliers never invent a price or leak non-JSON value
   assert.equal(presentCatalog([disabled]).models.length, 0);
 });
 
+test("models carry their vendor as the description so Paseo does not repeat the model id", () => {
+  const entry = (id: string, modelProvider?: string) => ({ ...model(1), id, displayName: id, modelProvider }) as unknown as ModelInfo;
+  const catalog = presentCatalog([entry("a", "anthropic"), entry("o", "openai"), entry("g", "google"), entry("x", "xai"), entry("f", "factory"), entry("n", "newvendor"), entry("u")]);
+  assert.deepEqual(catalog.models.map((item) => item.description), ["Anthropic", "OpenAI", "Google", "xAI", "Factory", "Newvendor", undefined]);
+  assert.deepEqual(catalog.models.map((item) => item.id), ["a", "o", "g", "x", "f", "n", "u"], "Droid's own order is kept");
+});
+
 test("session mode picker follows organization autonomy availability, including Ask and Spec", () => {
   for (const [levels, expected] of [
     [undefined, ["ask", "spec", "auto-low", "auto-medium", "auto-high"]],

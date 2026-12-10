@@ -45,6 +45,17 @@ function localTime(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+const VENDOR_LABELS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", xai: "xAI", factory: "Factory" };
+
+/**
+ * Paseo prints a model's description beside its name and falls back to the model id when there is
+ * none, which only repeats what the name already says. The vendor is more useful there.
+ */
+function vendorLabel(provider: string | undefined): string | undefined {
+  if (!provider) return undefined;
+  return VENDOR_LABELS[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
+}
+
 /**
  * With `standard` unavailable, Standard-pool models are marked not selectable.
  * Paseo's picker hides such models (it has no greyed-out state), but they stay in
@@ -65,7 +76,7 @@ export function presentCatalog(models: ModelInfo[], standard?: StandardUsage): P
           description: blocked.resetAt
             ? `Standard usage limit reached. Available again ${localTime(blocked.resetAt)}.`
             : "Standard usage limit reached.",
-        } : {}),
+        } : { ...(vendorLabel(model.modelProvider) ? { description: vendorLabel(model.modelProvider) } : {}) }),
         thinkingOptions: model.supportedReasoningEfforts.map((id) => ({ id, label: id })),
         defaultThinkingOptionId: model.defaultReasoningEffort,
         metadata: {
