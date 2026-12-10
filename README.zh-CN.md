@@ -6,7 +6,7 @@
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-Droid Multi 把 Factory Droid CLI 接入 Paseo，作为 agent provider 提供流式回复与思考、工具审批、AskUser 问题、转向、附件、原生斜杠命令和账号额度。它还能把多个 Droid 账号注册成独立的 provider，并在 Paseo 设置里管理。
+Droid Multi 把 Factory Droid CLI 接入 Paseo，作为 agent provider 提供流式回复与思考、工具审批、AskUser 问题、转向、附件、原生斜杠命令和账号额度。它还能把多个 Droid 账号注册成独立的 provider，并在 Paseo 设置里管理。每个账号都需要自己的 Factory API Key。
 
 ![Paseo 设置里的 Droid 账号页](assets/screenshot-settings-en.png)
 
@@ -14,7 +14,8 @@ Droid Multi 把 Factory Droid CLI 接入 Paseo，作为 agent provider 提供流
 
 - Node.js 22 或更新版本。
 - Paseo 0.13.0 或更新版本。设置页用到 0.13.0 新增的国际化接口。
-- 已安装并登录的 Factory Droid CLI。
+- 已安装 Factory Droid CLI 1.0.0 或更新版本。插件通过 Factory SDK 启动 `droid daemon`，不再复用 CLI 自己的登录。
+- 每个账号（包括默认账号）都需要一个 Factory API Key。
 
 ## 安装
 
@@ -28,7 +29,7 @@ paseo plugin add git:go9fork/paseo-droid-multi --ref multi
 
 然后创建 Agent，选择 **Droid Multi**。
 
-Paseo 会按已提交的锁文件安装生产依赖，并禁用依赖的生命周期脚本，然后执行插件的构建步骤。请另行安装并登录 Droid CLI；本插件不会下载 Droid。
+Paseo 会按已提交的锁文件安装生产依赖，并禁用依赖的生命周期脚本，然后执行插件的构建步骤。请另行安装 Droid CLI；本插件不会下载 Droid。使用前先给每个账号配置 API Key（见「多账号」）。
 
 ### 从源码目录
 
@@ -51,7 +52,7 @@ paseo plugin ls droid-multi
 - Paseo 权限卡片和 AskUser 问题，包括精确的 MCP 工具预批准。
 - 模型、推理强度和 Ask / Spec / Auto 模式；Paseo 的 MCP 服务器会传给 Droid。
 - 实时模型倍率、对话上下文计量，以及 Paseo Usage 里的 Factory 账号额度。
-- Droid 0.249.0 或更新版本的斜杠命令（`/compact`、`/context`、`/limits`、原生自定义命令和技能）。
+- 斜杠命令（`/compact`、`/context`、`/limits`、原生自定义命令和技能）。
 - 轮次进行中的转向，包括带图片或文档的转向消息。
 - PNG、JPEG、GIF、WebP、PDF 和 UTF-8 文本输入；其他格式使用经过验证的本地文件引用。
 - 时间线持久化，支持恢复、关闭和压缩。
@@ -78,7 +79,7 @@ Paseo 的 `extends` 不能克隆插件 provider，所以插件在启动时读取
 {
   "agents": {
     "providers": {
-      "droid-multi": { "label": "Droid · 本机账号" },
+      "droid-multi": { "label": "Droid · 主账号", "env": { "FACTORY_API_KEY": "keychain:factory-account-a" } },
       "droid-multi-b": { "label": "Droid · 账号 B", "env": { "FACTORY_API_KEY": "keychain:factory-account-b" } }
     }
   }
@@ -95,26 +96,27 @@ Paseo 的 `extends` 不能克隆插件 provider，所以插件在启动时读取
 | `file:<路径>` | 文件内容；路径必须是绝对路径或以 `~/` 开头 |
 | `cmd:["op","read","op://vault/item/key"]` | 执行命令并取标准输出；字符串 JSON 数组，不经过 shell，10 秒超时 |
 
-- 只有 `FACTORY_API_KEY` 会被解析为引用，其他环境变量原样传给 Droid。引用解析失败时，provider 状态会显示原因（只含引用本身，不含输出），不会退回默认登录。
-- 默认账号也可以改名，只写 `label`，不要写 `env`。选择器和额度卡片都会使用这个名字。
-- 后缀只能用小写字母、数字和连字符，这是宿主对可配置插件 provider ID 的限制。`label` 可省略，默认是 `Droid Multi <后缀>`。原有的 `droid-multi` 始终存在，使用本机 `droid` 的登录。
+- 只有 `FACTORY_API_KEY` 会被解析为引用，其他环境变量原样传给 Droid。引用解析失败时，provider 状态会显示原因（只含引用本身，不含输出），会话不会启动。
+- 默认账号的配置方式相同，也需要自己的 key。设置页可以给它改名、换 key 来源，但不能新建或删除。选择器和额度卡片都会使用它的名字。
+- 后缀只能用小写字母、数字和连字符，这是宿主对可配置插件 provider ID 的限制。`label` 可省略，默认是 `Droid Multi <后缀>`。原有的 `droid-multi` 始终存在。没有 `FACTORY_API_KEY` 的账号会提示“没有 API Key”，无法启动会话。
 - 每个 provider 有独立的状态目录（`plugin-state/<provider-id>/v2/`）、额度源（`<provider-id>-quota`）和模型目录。会话只属于创建它的 provider。
-- **手改 `config.json` 后必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件会让新 provider 先出现，而宿主还没读到它的 `env`，该账号的会话会静默使用本机默认登录。
+- **手改 `config.json` 后必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件会让新 provider 先出现，而宿主还没读到它的 `env`，可能短暂提示没有 API Key。
 - 账号清单在插件启动时读取；增删账号后要重载插件。
 - 直接写 key 时请限制 `config.json` 的文件权限，不要提交或分享。插件不保存、不记录 key；从引用解析出的 key 只存在于插件进程内存和对应 Droid 子进程的环境变量中。
-- 额度：配置了 `FACTORY_API_KEY`（直接或引用）的账号会用该 key 读取 `/api/billing/limits`，全局 Usage 和 `/limits` 都显示该账号自己的额度。自定义了 `command` 的 provider，插件看不到实际登录，不显示额度，除非在 `env` 里给出 `FACTORY_HOME_OVERRIDE`。
+- 每个不同的 key 对应一个 `droid daemon` 进程，该账号的所有会话共用它。插件把 daemon 的 PID 记录在 `plugin-state/<provider-id>/daemons.json`，下次启动时会清理上次被强杀的插件进程遗留的 daemon。它只会停止自己记录过的 daemon，不会碰 Factory 桌面应用自带的 daemon。
+- 额度：每个账号都用自己的 key 读取 `/api/billing/limits`，全局 Usage 和 `/limits` 都显示该账号自己的额度。
 
 ## 斜杠命令
 
-Droid 0.249.0 或更新版本通过 Paseo 的输入框提供斜杠命令。更旧的受支持 CLI 仍保留消息和转向功能，并显示升级提示。
+斜杠命令由 Droid 的 daemon 提供，并通过 Paseo 的输入框展示。
 
 | 命令 | 行为 |
 | --- | --- |
 | `/compact [instructions]` | 汇总原生对话上下文，可选择保留指定细节。 |
 | `/context` | 显示原生上下文容量、占用、剩余 token 和分类明细。 |
-| `/limits` | 显示本会话所用登录对应的 Factory 账号额度，或其不可用、已过期状态。 |
+| `/limits` | 显示该账号 API Key 对应的 Factory 额度，或其不可用状态。 |
 
-`/context` 和 `/limits` 不会发起模型请求。`/limits` 与 Paseo Usage 使用同一个只读额度适配器，不会更改额度偏好，也不会刷新凭据。使用 API Key 和自定义后端的会话不会退回到另一个订阅登录。
+`/context` 和 `/limits` 不会发起模型请求。`/limits` 与 Paseo Usage 使用同一个只读额度适配器，不会更改额度偏好。指向自定义后端的会话不会显示 Factory 托管额度。
 
 Droid 会发现用户级、工作区级和插件提供的自定义命令与技能。已启用且用户可调用的技能会与自定义命令一起显示，并遵循 `disableBuiltinSkills`。同名时，内置命令优先于自定义命令，自定义命令优先于技能。
 
@@ -142,15 +144,15 @@ Paseo 保存一个很短的引用，其中只含原生会话 ID、工作目录�
 
 Paseo Usage 里的 **Factory** 卡片显示 Standard 和 Core 额度窗口、已用和剩余百分比、重置时间，以及以美元计的 Extra Usage 余额。API 不提供套餐的 token 总额度，所以插件不做估算。Paseo 会把用量缓存五分钟。
 
-额度使用 Droid 的 `/limits` 命令背后的只读计费接口。这是内部接口而不是公开 SDK 方法，CLI 或服务变更之后需要重新验证。插件通过 macOS 钥匙串、Windows 凭据管理器或 Factory 的加密文件存储读取当前登录，不会刷新令牌、改写凭据或更改账号设置。
+额度使用 Droid 的 `/limits` 命令背后的只读计费接口。这是内部接口而不是公开 SDK 方法，CLI 或服务变更之后需要重新验证。插件在读取额度时从 `config.json` 取该账号的 API Key（会解析引用），不会更改账号设置。
 
 对话上下文计量使用原生上下文统计，显示估算占用和模型上限。它不代表累计计费的 token，也不代表账号额度。
 
 ## 数据与隐私
 
-提示词、附件、工具结果和 MCP 数据会通过 Droid CLI 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。会话本地存储并不意味着所有数据都留在本机。
+提示词、附件、工具结果和 MCP 数据会通过 Droid daemon 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。会话本地存储并不意味着所有数据都留在本机。
 
-额度请求只会把现有的 access token 和适用的组织请求头发送到 Factory 官方的 `api.factory.ai` 或 `api.eu.factory.ai` 主机上的 `/api/billing/limits`，不会发送刷新令牌。凭据不会出现在仓库文件、用量报告或账号字段里。
+额度请求只会把该账号的 API Key 作为 bearer token 发送到 Factory 官方 `api.factory.ai` 主机上的 `/api/billing/limits`。key 不会出现在仓库文件、用量报告或账号字段里。
 
 插件不发起其他网络请求，也不自行安装软件；它的构建步骤只安装 `package-lock.json` 里锁定的包。
 
@@ -165,21 +167,18 @@ npm test           # 构建并运行测试
 
 SDK 及其 Zod 3 独立打包，避免 Paseo 把它们替换成宿主的 Zod 4。构建脚本还会补一个兜底 `__dirname`：Paseo 对插件包做间接 eval，而 libsodium 会无保护地读取该变量。
 
-插件面向 `@factory/droid-sdk` 0.11.0 及其 `stream-jsonrpc` 协议，通过 Paseo 的进程辅助函数加自定义传输层启动 CLI，从而复用 CLI 登录而不是 API Key 文件。SDK 0.12 更换了这套模型：它的高层接口会启动 Droid 守护进程并要求 API Key，且拒绝调用方传入 `transport`。迁移到 0.12 是独立的一次改动，而 0.12 中仍支持传输层的 `exec` 入口已被标记为弃用。
+插件面向 `@factory/droid-sdk` 0.12.0。SDK 的 `startDaemon()` 会为每个 API Key 启动一个 `droid daemon`，并返回一个提供模型、命令和会话的连接；插件为每个不同的 key 保留一个这样的连接，并自己清理遗留的 daemon。SDK 要求 API Key 且拒绝调用方传入 `transport`，因此插件不再复用 CLI 登录。
 
 ## 源码结构
 
 - `server/provider.ts`：Paseo 生命周期、目录、持久化和会话编排。
-- `server/transport.ts`：通过 Paseo 辅助函数启动 Droid 进程，JSON-RPC 由 SDK 处理。
-- `server/permissions.ts`：工具、计划和 AskUser 回调。
-- `server/permission-compatibility.ts`：原生 Script 权限请求的严格校验与桥接。
-- `server/usage.ts` 和 `server/quota.ts`：只读的 Factory 登录访问、额度发现和 Usage 报告映射。
-- `server/windows-keyring.ts`：精确目标、只读的 Windows 凭据管理器访问。
+- `server/daemon.ts`：每个 API Key 一个 Droid daemon、PID 记录、孤儿清理和退出检测。
+- `server/permissions.ts`：工具、计划、Script 和 AskUser 回调。
+- `server/usage.ts` 和 `server/quota.ts`：按账号 API Key 的额度发现和 Usage 报告映射。
 - `server/timeline.ts`：把流式事件映射为稳定的时间线快照。
 - `server/session-events.ts`：整个生命周期内的原生通知订阅和 SDK 转换。
 - `server/persistence.ts` 和 `server/snapshot-store.ts`：不可变行缓存、私有持久快照和恢复。
-- `server/steering.ts`：通过共享传输层上 SDK 的公开 schema 实现轮次中途转向。
-- `server/commands.ts`：原生命令发现、上下文 RPC、命令展示和会话额度报告。
+- `server/commands.ts`：命令展示、上下文报告和会话额度报告。
 - `server/attachments.ts`：附件校验、原生输入和本地文件引用。
 - `server/accounts.ts`、`server/account-admin.ts`、`shared/accounts-*.ts`、`client/`：多账号、设置页及其 RPC 和语言包。
 

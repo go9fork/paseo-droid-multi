@@ -6,7 +6,7 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-Droid Multi connects the Factory Droid CLI to Paseo as an agent provider: streaming replies and thinking, tool approvals, AskUser questions, steering, attachments, native slash commands, and account quota. It can register several Droid accounts as separate providers and manage them from Paseo's settings.
+Droid Multi connects the Factory Droid CLI to Paseo as an agent provider: streaming replies and thinking, tool approvals, AskUser questions, steering, attachments, native slash commands, and account quota. It can register several Droid accounts as separate providers and manage them from Paseo's settings. Every account needs its own Factory API key.
 
 ![Droid accounts in Paseo settings](assets/screenshot-settings-en.png)
 
@@ -14,7 +14,8 @@ Droid Multi connects the Factory Droid CLI to Paseo as an agent provider: stream
 
 - Node.js 22 or later.
 - Paseo 0.13.0 or later. The settings page uses the translations API added in 0.13.0.
-- The Factory Droid CLI, installed and signed in.
+- The Factory Droid CLI 1.0.0 or later, installed. The plugin starts `droid daemon` through Factory's SDK and no longer reuses the CLI's own login.
+- A Factory API key for every account, including the default one.
 
 ## Installation
 
@@ -28,7 +29,7 @@ paseo plugin add git:go9fork/paseo-droid-multi --ref multi
 
 Then create an agent and select **Droid Multi**.
 
-Paseo installs production dependencies from the committed lockfile with dependency lifecycle scripts disabled, then runs the plugin's build step. Install and sign in to the Droid CLI separately; this plugin does not download Droid.
+Paseo installs production dependencies from the committed lockfile with dependency lifecycle scripts disabled, then runs the plugin's build step. Install the Droid CLI separately; this plugin does not download Droid. Add an API key to each account before using it (see Multiple accounts).
 
 ### From a checkout
 
@@ -51,7 +52,7 @@ If `paseo` is not on your PATH, the macOS desktop app bundles it at `/Applicatio
 - Paseo permission cards and AskUser questions, including exact MCP tool preapproval.
 - Model, reasoning effort, and Ask, Spec, or Auto mode; Paseo's MCP servers are passed to Droid.
 - Live model multipliers, a conversation context meter, and Factory account quota in Paseo Usage.
-- Slash commands (`/compact`, `/context`, `/limits`, native custom commands, and skills) on Droid 0.249.0 or later.
+- Slash commands (`/compact`, `/context`, `/limits`, native custom commands, and skills).
 - Steering during a turn, including steering messages with images or documents.
 - PNG, JPEG, GIF, WebP, PDF, and UTF-8 text inputs; validated local file references for other formats.
 - Timeline persistence with resume, close, and compaction.
@@ -78,7 +79,7 @@ Paseo's `extends` cannot clone a plugin provider, so at startup the plugin reads
 {
   "agents": {
     "providers": {
-      "droid-multi": { "label": "Droid · Local account" },
+      "droid-multi": { "label": "Droid · Main", "env": { "FACTORY_API_KEY": "keychain:factory-account-a" } },
       "droid-multi-b": { "label": "Droid · Account B", "env": { "FACTORY_API_KEY": "keychain:factory-account-b" } }
     }
   }
@@ -95,26 +96,27 @@ Paseo's `extends` cannot clone a plugin provider, so at startup the plugin reads
 | `file:<path>` | The contents of a file; the path must be absolute or start with `~/` |
 | `cmd:["op","read","op://vault/item/key"]` | Runs a command and uses its standard output; a JSON array of strings, not run through a shell, 10 second timeout |
 
-- Only `FACTORY_API_KEY` is resolved as a reference; other environment variables are passed to Droid unchanged. If a reference fails to resolve, the provider status reports the reason (the reference itself, never the output) and does not fall back to the default login.
-- The default account can be renamed too. Set only `label`, not `env`. The selector and the quota card both use this name.
-- The suffix may contain only lowercase letters, digits, and hyphens, a host limit on configurable plugin provider IDs. `label` is optional and defaults to `Droid Multi <suffix>`. The original `droid-multi` always exists and uses the local `droid` login.
+- Only `FACTORY_API_KEY` is resolved as a reference; other environment variables are passed to Droid unchanged. If a reference fails to resolve, the provider status reports the reason (the reference itself, never the output) and the session does not start.
+- The default account is configured the same way and needs its own key. The settings page can rename it and change its key source, but cannot create or delete it. The selector and the quota card both use its name.
+- The suffix may contain only lowercase letters, digits, and hyphens, a host limit on configurable plugin provider IDs. `label` is optional and defaults to `Droid Multi <suffix>`. The original `droid-multi` always exists. An account without `FACTORY_API_KEY` reports "no API key" and cannot start a session.
 - Each provider has its own state directory (`plugin-state/<provider-id>/v2/`), quota source (`<provider-id>-quota`), and model catalog. A session belongs only to the provider that created it.
-- **After editing `config.json` by hand, run `paseo reload` first, then `paseo plugin reload droid-multi`.** Reloading only the plugin makes the new provider appear before the host has read its `env`, and its sessions silently use the local default login.
+- **After editing `config.json` by hand, run `paseo reload` first, then `paseo plugin reload droid-multi`.** Reloading only the plugin makes the new provider appear before the host has read its `env`, so it can briefly report no API key.
 - The account list is read when the plugin starts. After adding or removing accounts, reload the plugin.
 - If you write a key directly, restrict the permissions of `config.json` and do not commit or share it. The plugin does not store or log keys; a key resolved from a reference exists only in the plugin process memory and in the environment of the matching Droid child process.
-- Quota: an account with `FACTORY_API_KEY`, direct or by reference, reads `/api/billing/limits` with that key, so global Usage and `/limits` show that account's own quota. For a provider with a custom `command`, the plugin cannot see the actual login and shows no quota unless `env` provides `FACTORY_HOME_OVERRIDE`.
+- Each distinct key runs one `droid daemon` process that all of that account's sessions share. The plugin records the daemon's PID in `plugin-state/<provider-id>/daemons.json` and, on its next start, stops daemons left behind by a plugin process that was killed. It only ever stops daemons it recorded itself, never Factory's desktop app daemon.
+- Quota: every account reads `/api/billing/limits` with its own key, so global Usage and `/limits` show that account's own quota.
 
 ## Slash commands
 
-Droid 0.249.0 or later supplies slash commands through Paseo's composer. Older supported CLIs keep message and steering support and show an update notice.
+Droid's daemon supplies slash commands through Paseo's composer.
 
 | Command | Behavior |
 | --- | --- |
 | `/compact [instructions]` | Summarizes native conversation context, optionally preserving specific details. |
 | `/context` | Shows native context capacity, occupancy, free tokens, and the category breakdown. |
-| `/limits` | Shows the Factory account quota for this session's login, or its unavailable or expired status. |
+| `/limits` | Shows the Factory quota of this account's API key, or its unavailable status. |
 
-`/context` and `/limits` do not start a model request. `/limits` uses the same read-only quota adapter as Paseo Usage; it does not change quota preferences or refresh credentials. API-key and custom-backend sessions do not fall back to another subscription login.
+`/context` and `/limits` do not start a model request. `/limits` uses the same read-only quota adapter as Paseo Usage; it does not change quota preferences. Sessions that point at a custom backend do not report hosted quota.
 
 Droid discovers user, workspace, and plugin-provided custom commands and skills. Enabled, user-invocable skills appear beside custom commands, honoring `disableBuiltinSkills`. Builtins take precedence over custom commands, which take precedence over skills with the same name.
 
@@ -142,15 +144,15 @@ Droid's own session storage remains authoritative for native context. `config.pe
 
 The **Factory** card in Paseo Usage shows Standard and Core quota windows, used and remaining percentages, reset times, and the Extra Usage balance in USD. The API does not provide a plan's total token allowance, so the plugin does not estimate it. Paseo caches usage for five minutes.
 
-Quota uses the read-only billing endpoint behind Droid's `/limits` command, an internal endpoint rather than a public SDK method, so it needs revalidation after CLI or service changes. The plugin reads the current login through macOS Keychain, Windows Credential Manager, or Factory's encrypted file store, and does not refresh tokens, rewrite credentials, or change account settings.
+Quota uses the read-only billing endpoint behind Droid's `/limits` command, an internal endpoint rather than a public SDK method, so it needs revalidation after CLI or service changes. The plugin reads the account's API key from `config.json` (resolving any reference) when it fetches, and does not change account settings.
 
 The conversation context meter uses native context statistics for estimated occupancy and the model limit. It does not represent cumulative billed tokens or account quota.
 
 ## Data and privacy
 
-Prompts, attachments, tool results, and MCP data go to the Factory service through the Droid CLI under your existing Droid, Factory, and MCP settings. Local session storage does not mean all data stays on the host.
+Prompts, attachments, tool results, and MCP data go to the Factory service through the Droid daemon under your existing Droid, Factory, and MCP settings. Local session storage does not mean all data stays on the host.
 
-Quota requests send the existing access token and the applicable organization header to `/api/billing/limits` on Factory's official `api.factory.ai` or `api.eu.factory.ai` host. Refresh tokens are not sent. Credentials are never included in repository files, usage reports, or account fields.
+Quota requests send the account's API key as a bearer token to `/api/billing/limits` on Factory's official `api.factory.ai` host. Keys are never included in repository files, usage reports, or account fields.
 
 The plugin makes no other network requests. It runs no software installation of its own; its build step installs the packages pinned in `package-lock.json`.
 
@@ -165,21 +167,18 @@ npm test           # build plus the test suite
 
 The SDK and its Zod 3 are bundled separately so Paseo cannot replace them with the host's Zod 4. The build also adds a fallback `__dirname`, because Paseo evaluates plugin bundles indirectly and libsodium reads that variable without a guard.
 
-The plugin targets `@factory/droid-sdk` 0.11.0 and its `stream-jsonrpc` protocol, and launches the CLI through Paseo's process helpers with a custom transport so it reuses the CLI login instead of an API-key file. SDK 0.12 replaces that model: its high-level API starts a Droid daemon and requires an API key, and rejects a caller-supplied `transport`. Moving to it is a separate migration; the 0.12 `exec` entry that still supports a transport is deprecated.
+The plugin targets `@factory/droid-sdk` 0.12.0. The SDK's `startDaemon()` starts one `droid daemon` per API key and returns a connection that serves models, commands, and sessions; the plugin keeps one such connection per distinct key and reaps leftover daemons itself. The SDK requires an API key and rejects a caller-supplied `transport`, so the plugin no longer reuses the CLI login.
 
 ## Source layout
 
 - `server/provider.ts`: Paseo lifecycle, catalog, persistence, and session orchestration.
-- `server/transport.ts`: Droid process launch through Paseo helpers, with JSON-RPC handled by the SDK.
-- `server/permissions.ts`: tool, plan, and AskUser callbacks.
-- `server/permission-compatibility.ts`: strict validation and bridging for native Script permission requests.
-- `server/usage.ts` and `server/quota.ts`: read-only Factory login access, quota discovery, and Usage report mapping.
-- `server/windows-keyring.ts`: exact-target, read-only Windows Credential Manager access.
+- `server/daemon.ts`: one Droid daemon per API key, PID records, orphan cleanup, and exit detection.
+- `server/permissions.ts`: tool, plan, Script, and AskUser callbacks.
+- `server/usage.ts` and `server/quota.ts`: per-account quota discovery with the account's API key and Usage report mapping.
 - `server/timeline.ts`: streaming events mapped to stable timeline snapshots.
 - `server/session-events.ts`: lifetime native notification subscription and SDK conversion.
 - `server/persistence.ts` and `server/snapshot-store.ts`: immutable row caching, private durable snapshots, and restore.
-- `server/steering.ts`: mid-turn steering through the SDK's public schema on the shared transport.
-- `server/commands.ts`: native command discovery, context RPCs, command presentation, and session quota reports.
+- `server/commands.ts`: command presentation, context reports, and session quota reports.
 - `server/attachments.ts`: attachment validation, native inputs, and local file references.
 - `server/accounts.ts`, `server/account-admin.ts`, `shared/accounts-*.ts`, `client/`: multiple accounts, the settings page, its RPCs, and translations.
 

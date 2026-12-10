@@ -1,20 +1,20 @@
 # Droid Multi
 
-把 Factory Droid CLI 接入 Paseo，作为 agent provider 使用；同时把每个 Droid 账号注册成独立的 provider，可以并行运行。插件使用 Factory 官方的 TypeScript SDK，通过 CLI 的 JSON-RPC 协议通信，并复用已安装 CLI 的登录。
+把 Factory Droid CLI 接入 Paseo，作为 agent provider 使用；同时把每个 Droid 账号注册成独立的 provider，可以并行运行。插件使用 Factory 官方的 TypeScript SDK，由它为每个 API Key 启动一个 Droid daemon。
 
 ## 工作原理
 
-Paseo 把插件作为守护进程子进程启动。插件通过 Paseo 的进程辅助函数启动 Droid CLI，并用 SDK 的 `stream-jsonrpc` 协议与它通信，因此不需要自己的 API Key 文件。每个账号都是独立 provider，有自己的状态目录、模型目录和额度源。
+Paseo 把插件作为守护进程子进程启动。插件用 SDK 的 `startDaemon()` 为每个 API Key 运行一个 `droid daemon`，该账号的会话共用这个连接，并记录 daemon 的 PID，以便清理被强杀的插件进程遗留的 daemon。每个账号都是独立 provider，有自己的状态目录、模型目录和额度源。
 
 ## 配置
 
-需要 Node.js 22 或更新版本、Paseo 0.13.0 或更新版本，以及已安装并登录的 Factory Droid CLI。插件不会下载 CLI。
+需要 Node.js 22 或更新版本、Paseo 0.13.0 或更新版本、已安装的 Factory Droid CLI 1.0.0 或更新版本，以及每个账号各自的 Factory API Key。插件不会下载 CLI，也不再复用 CLI 自己的登录。
 
 账号在「设置 → 插件 → Droid Multi → Droid 账号」里管理。每个账号有显示名、固定的 `droid-multi-<标识>` provider ID，以及 API Key 来源：macOS 钥匙串里已有的条目、环境变量、文件，或配置里的明文。页面不会要求输入 `keychain:`、`env:` 等前缀，不会创建或读取钥匙串条目，并对每个字段做校验。同样的设置也可以手写进 `config.json`，各引用写法见 README。
 
-默认账号使用本机 Droid CLI 的登录，其他账号需要各自的 key。额度按账号、用该账号的 key 读取。
+每个账号（包括默认账号）都需要自己的 key。默认账号可以改名、换 key，但不能新建或删除。额度按账号、用该账号的 key 读取。
 
-斜杠命令（包括 `/compact`、`/context`、`/limits`）需要 Droid 0.249.0 或更新版本。读取 CLI 登录支持 macOS 钥匙串、Windows 凭据管理器和 Factory 的加密文件存储；未实现 Linux 密钥环。
+斜杠命令（包括 `/compact`、`/context`、`/limits`）对所有账号可用。
 
 ## 功能
 
@@ -29,7 +29,7 @@ Paseo 把插件作为守护进程子进程启动。插件通过 Paseo 的进程�
 
 ## 数据与权限
 
-提示词、附件、工具输出和 MCP 数据会通过 Droid CLI 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。插件自身的网络请求只有只读的额度调用：把现有的 access token 和组织请求头发送到 Factory 官方的 `api.factory.ai` 或 `api.eu.factory.ai` 主机上的 `/api/billing/limits`。不会发送刷新令牌，凭据也不会出现在配置、日志或用量报告里。
+提示词、附件、工具输出和 MCP 数据会通过 Droid daemon 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。插件自身的网络请求只有只读的额度调用：把该账号的 API Key 发送到 Factory 官方 `api.factory.ai` 主机上的 `/api/billing/limits`。key 不会出现在配置、日志或用量报告里。
 
 时间线行和任务状态保存在守护进程的 `$PASEO_HOME/plugin-state/droid-multi/v2/` 下，原生对话上下文由 Droid 保存。本地存储并不意味着所有数据都留在本机。
 

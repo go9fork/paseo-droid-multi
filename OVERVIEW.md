@@ -1,20 +1,20 @@
 # Droid Multi
 
-Connects the Factory Droid CLI to Paseo as an agent provider, and registers each of your Droid accounts as its own provider so several can run in parallel. It uses Factory's official TypeScript SDK over the CLI's JSON-RPC protocol and reuses the login of the installed CLI.
+Connects the Factory Droid CLI to Paseo as an agent provider, and registers each of your Droid accounts as its own provider so several can run in parallel. It uses Factory's official TypeScript SDK, which starts a Droid daemon per API key.
 
 ## How it works
 
-Paseo starts the plugin as a daemon subprocess. The plugin launches the Droid CLI through Paseo's process helpers and speaks the SDK's `stream-jsonrpc` protocol to it, so it does not need an API-key file of its own. Each account is a separate provider with its own state directory, model catalog, and quota source.
+Paseo starts the plugin as a daemon subprocess. The plugin uses the SDK's `startDaemon()` to run one `droid daemon` per API key and shares that connection between the account's sessions. It records the daemon's PID so it can stop one left behind by a killed plugin process. Each account is a separate provider with its own state directory, model catalog, and quota source.
 
 ## Setup
 
-Requires Node.js 22 or later, Paseo 0.13.0 or later, and the Factory Droid CLI installed and signed in. The CLI is not downloaded by the plugin.
+Requires Node.js 22 or later, Paseo 0.13.0 or later, the Factory Droid CLI 1.0.0 or later installed, and a Factory API key for every account. The CLI is not downloaded by the plugin, and its own login is no longer reused.
 
 Accounts are managed on **Settings → Plugins → Droid Multi → Droid accounts**. Each account has a display name, a fixed `droid-multi-<id>` provider ID, and a choice of API key source: an existing macOS Keychain item, an environment variable, a file, or plain text in the configuration. The page never asks for a `keychain:` or `env:` prefix, never creates or reads Keychain items, and validates every field. The same settings can be written by hand in `config.json`; the README documents the key reference forms.
 
-The default account uses the local Droid CLI login. Additional accounts need their own key. Quota is read per account with that account's key.
+Every account, including the default one, needs its own key. The default account can be renamed and re-keyed but not created or deleted. Quota is read per account with that account's key.
 
-Slash commands, including `/compact`, `/context`, and `/limits`, need Droid 0.249.0 or later. macOS Keychain, Windows Credential Manager, and Factory's encrypted file store are supported for reading the CLI login; Linux keyring is not implemented.
+Slash commands, including `/compact`, `/context`, and `/limits`, are available for every account.
 
 ## Capabilities
 
@@ -29,7 +29,7 @@ Slash commands, including `/compact`, `/context`, and `/limits`, need Droid 0.24
 
 ## Data and permissions
 
-Prompts, attachments, tool output, and MCP data go to Factory's service through the Droid CLI under your existing Droid, Factory, and MCP settings. The plugin's own network requests are limited to the read-only quota call, which sends the existing access token and organization header to `/api/billing/limits` on Factory's official `api.factory.ai` or `api.eu.factory.ai` host. Refresh tokens are not sent, and credentials never appear in configuration, logs, or usage reports.
+Prompts, attachments, tool output, and MCP data go to Factory's service through the Droid daemon under your existing Droid, Factory, and MCP settings. The plugin's own network requests are limited to the read-only quota call, which sends the account's API key to `/api/billing/limits` on Factory's official `api.factory.ai` host. Keys never appear in configuration, logs, or usage reports.
 
 Timeline rows and task state are stored on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/`. Droid keeps the native conversation context. Local storage does not mean all data stays on the host.
 
