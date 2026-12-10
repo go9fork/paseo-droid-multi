@@ -48,10 +48,13 @@ function localTime(iso: string): string {
 const VENDOR_LABELS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", xai: "xAI", factory: "Factory" };
 
 /**
- * Paseo prints a model's description beside its name and falls back to the model id when there is
- * none, which only repeats what the name already says. The vendor is more useful there.
+ * Paseo has no group headings and prints a model's description beside its name, falling back to the
+ * model id when there is none. The description carries the group the Factory client lists the model
+ * under: "Droid Core" for Core-pool models (and Auto), otherwise the vendor.
  */
-function vendorLabel(provider: string | undefined): string | undefined {
+function groupLabel(model: ModelInfo): string | undefined {
+  if (model.kind === "router" || billingPool(model) === "core") return "Droid Core";
+  const provider = model.modelProvider;
   if (!provider) return undefined;
   return VENDOR_LABELS[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }
@@ -76,7 +79,7 @@ export function presentCatalog(models: ModelInfo[], standard?: StandardUsage): P
           description: blocked.resetAt
             ? `Standard usage limit reached. Available again ${localTime(blocked.resetAt)}.`
             : "Standard usage limit reached.",
-        } : { ...(vendorLabel(model.modelProvider) ? { description: vendorLabel(model.modelProvider) } : {}) }),
+        } : { ...(groupLabel(model) ? { description: groupLabel(model) } : {}) }),
         thinkingOptions: model.supportedReasoningEfforts.map((id) => ({ id, label: id })),
         defaultThinkingOptionId: model.defaultReasoningEffort,
         metadata: {
