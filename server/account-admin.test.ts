@@ -63,7 +63,7 @@ test("列出账号：按标识排序，忽略没有后缀的遗留条目，只�
 test("列出账号：配置里的邮箱直接使用；缺邮箱的账号用自己的 key 查询，只显示、不改配置", async () => {
   const { deps, patches, lookups } = fake({
     providers: {
-      "droid-multi-1": { label: "甲", email: "one@example.com", env: { FACTORY_API_KEY: "fk-1" } },
+      "droid-multi-1": { label: "甲", description: "one@example.com", env: { FACTORY_API_KEY: "fk-1" } },
       "droid-multi-2": { label: "乙", env: { FACTORY_API_KEY: "keychain:two", FACTORY_ENV: "x" } },
       "droid-multi-3": { label: "丙" },
     },
@@ -91,12 +91,12 @@ test("新建账号只填 key：编号自动分配，显示名取邮箱 @ 前面�
   const { deps, patches, reserved, lookups } = fake({ lookup: found("jane.doe@example.com") });
   const result = await saveAccount({ ...base, keyMode: "inline", value: " fk-real-key " }, deps);
   assert.deepEqual(result, { ok: true, id: "droid-multi-1", label: "jane.doe" });
-  assert.deepEqual(patches, [{ providers: { "droid-multi-1": { label: "jane.doe", email: "jane.doe@example.com", env: { FACTORY_API_KEY: "fk-real-key" } } } }]);
+  assert.deepEqual(patches, [{ providers: { "droid-multi-1": { label: "jane.doe", description: "jane.doe@example.com", env: { FACTORY_API_KEY: "fk-real-key" } } } }]);
   assert.deepEqual([...reserved], ["droid-multi-1"]);
   assert.deepEqual(lookups.map((l) => [l.key, l.cached]), [["fk-real-key", false]]);
 });
 
-test("新建账号：查不到邮箱时显示名退回 Droid <编号>，不写 email，仍然保存并占用编号", async () => {
+test("新建账号：查不到邮箱时显示名退回 Droid <编号>，不写 description，仍然保存并占用编号", async () => {
   const { deps, patches, reserved } = fake();
   assert.deepEqual(await saveAccount({ ...base, keyMode: "inline", value: "fk" }, deps), { ok: true, id: "droid-multi-1", label: "Droid 1" });
   assert.deepEqual(patches, [{ providers: { "droid-multi-1": { label: "Droid 1", env: { FACTORY_API_KEY: "fk" } } } }]);
@@ -186,24 +186,40 @@ test("新建必须给出 key；编辑可以保持不变", async () => {
 
 test("编辑账号：保留 command、enabled 等其他字段、其他 env 变量和已保存的邮箱，不再查询", async () => {
   const { deps, patches, lookups } = fake({
-    providers: { "droid-multi-2": { label: "旧名", email: "keep@example.com", enabled: false, command: ["x"], env: { FACTORY_API_KEY: "keychain:old", FACTORY_ENV: "staging" } } },
+    providers: { "droid-multi-2": { label: "旧名", description: "keep@example.com", enabled: false, command: ["x"], env: { FACTORY_API_KEY: "keychain:old", FACTORY_ENV: "staging" } } },
   });
   assert.deepEqual(await saveAccount({ create: false, suffix: "2", label: "新名", keyMode: "keep" }, deps), { ok: true, id: "droid-multi-2", label: "新名" });
   assert.deepEqual(patches, [{ providers: { "droid-multi-2": {
-    label: "新名", email: "keep@example.com", enabled: false, command: ["x"], env: { FACTORY_API_KEY: "keychain:old", FACTORY_ENV: "staging" },
+    label: "新名", description: "keep@example.com", enabled: false, command: ["x"], env: { FACTORY_API_KEY: "keychain:old", FACTORY_ENV: "staging" },
   } } }]);
   assert.deepEqual(lookups, []);
 });
 
 test("编辑时换 key：只替换 FACTORY_API_KEY，邮箱按新 key 重新获取；查不到就清掉旧邮箱", async () => {
-  const providers = { "droid-multi-b": { label: "B", email: "old@example.com", env: { FACTORY_API_KEY: "keychain:old", FACTORY_ENV: "staging" } } };
+  const providers = { "droid-multi-b": { label: "B", description: "old@example.com", env: { FACTORY_API_KEY: "keychain:old", FACTORY_ENV: "staging" } } };
   const swapped = fake({ providers, lookup: found("new@example.com") });
   await saveAccount({ create: false, suffix: "b", label: "B", keyMode: "env", value: "NEW_KEY" }, swapped.deps);
-  assert.deepEqual(swapped.patches, [{ providers: { "droid-multi-b": { label: "B", email: "new@example.com", env: { FACTORY_API_KEY: "env:NEW_KEY", FACTORY_ENV: "staging" } } } }]);
+  assert.deepEqual(swapped.patches, [{ providers: { "droid-multi-b": { label: "B", description: "new@example.com", env: { FACTORY_API_KEY: "env:NEW_KEY", FACTORY_ENV: "staging" } } } }]);
 
   const offline = fake({ providers });
   await saveAccount({ create: false, suffix: "b", label: "B", keyMode: "inline", value: "fk" }, offline.deps);
   assert.deepEqual(offline.patches, [{ providers: { "droid-multi-b": { label: "B", env: { FACTORY_API_KEY: "fk", FACTORY_ENV: "staging" } } } }]);
+});
+
+test("description 不是邮箱时是用户自己的文字：列表不当邮箱显示，保存时原样保留", async () => {
+  const providers = { "droid-multi-1": { label: "A", description: "工作用的账号", env: { FACTORY_API_KEY: "fk" } } };
+  const listed = fake({ providers });
+  assert.equal((await listAccounts(listed.deps)).accounts[0].email, undefined);
+  const kept = fake({ providers, lookup: () => ({ status: "unavailable" }) });
+  await saveAccount({ create: false, suffix: "1", label: "A", keyMode: "inline", value: "fk2" }, kept.deps);
+  assert.deepEqual(kept.patches, [{ providers: { "droid-multi-1": { label: "A", description: "工作用的账号", env: { FACTORY_API_KEY: "fk2" } } } }]);
+  const unchanged = fake({ providers, lookup: found("me@example.com") });
+  await saveAccount({ create: false, suffix: "1", label: "A", keyMode: "keep" }, unchanged.deps);
+  assert.deepEqual(unchanged.patches[0], { providers: { "droid-multi-1": { label: "A", description: "工作用的账号", env: { FACTORY_API_KEY: "fk" } } } });
+  // 换 key 且查到邮箱时，邮箱按约定写进 description。
+  const swapped = fake({ providers, lookup: found("me@example.com") });
+  await saveAccount({ create: false, suffix: "1", label: "A", keyMode: "inline", value: "fk3" }, swapped.deps);
+  assert.deepEqual(swapped.patches[0], { providers: { "droid-multi-1": { label: "A", description: "me@example.com", env: { FACTORY_API_KEY: "fk3" } } } });
 });
 
 test("编辑：显示名必填；不存在的账号视为找不到，而不是悄悄新建", async () => {

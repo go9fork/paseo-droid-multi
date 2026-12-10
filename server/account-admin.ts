@@ -63,6 +63,17 @@ function apiKeyOf(entry: JsonRecord | undefined): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+const EMAIL = /^[^\s@]+@[^\s@]+$/;
+
+/**
+ * Paseo drops provider fields it does not know when it saves the config, so the email lives in `description`,
+ * which it keeps. A description that is not an email is the user's own text and is left alone.
+ */
+function emailOf(entry: JsonRecord | undefined): string | undefined {
+  const value = entry?.description;
+  return typeof value === "string" && EMAIL.test(value.trim()) ? value.trim() : undefined;
+}
+
 function stringEnv(entry: JsonRecord | undefined): Record<string, string> {
   return Object.fromEntries(Object.entries(record(entry?.env) ?? {}).filter((pair): pair is [string, string] => typeof pair[1] === "string"));
 }
@@ -74,7 +85,7 @@ export async function listAccounts(deps: AdminDependencies): Promise<{ accounts:
     const entry = record(providers[id]) ?? {};
     const suffix = id.slice(PROVIDER_ID.length + 1);
     const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : `Droid ${suffix}`;
-    let email = typeof entry.email === "string" && entry.email.trim() ? entry.email.trim() : undefined;
+    let email = emailOf(entry);
     const key = apiKeyOf(entry);
     // Accounts written by hand carry no email. Show what the key reveals, but leave their config entry untouched.
     if (!email && key) {
@@ -146,7 +157,7 @@ async function save(input: SaveInput, deps: AdminDependencies): Promise<SaveResu
   }
   const id = providerId(suffix);
 
-  let email = typeof existing?.email === "string" && existing.email ? existing.email : undefined;
+  let email = emailOf(existing);
   const key = apiKeyOf({ env });
   if (mode !== "keep" && key) {
     const found = await deps.lookupProfile({ id, key, env: stringEnv({ env }), timeoutMs: SAVE_LOOKUP_MS, cached: false });
@@ -159,9 +170,11 @@ async function save(input: SaveInput, deps: AdminDependencies): Promise<SaveResu
   // Reserved before the config entry exists, so the number is never handed out twice.
   await deps.state.reserve(id);
   // 提交整条记录：宿主按 provider 合并还是整体替换都不会丢掉 command、enabled 等其他字段。
-  // email is only a display hint kept next to the label; nothing reads it for behavior.
-  const { email: _stale, ...rest } = existing ?? {};
-  const entry: JsonRecord = { ...rest, label, ...(email ? { email } : {}) };
+  // The email is only a display hint; the old one belongs to the old key, so it is replaced rather than kept.
+  const { description: oldDescription, ...rest } = existing ?? {};
+  const entry: JsonRecord = { ...rest, label };
+  if (email) entry.description = email;
+  else if (oldDescription !== undefined && !emailOf(existing)) entry.description = oldDescription;
   if (Object.keys(env).length) entry.env = env;
   await deps.config.patch({ providers: { [id]: entry } });
   return { ok: true, id, label, ...(warning ? { warning } : {}) };
