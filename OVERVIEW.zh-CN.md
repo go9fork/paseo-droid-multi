@@ -33,7 +33,7 @@ Droid 有 Standard 和 Core 两个额度池。作为交互上的便利：账号�
 
 提示词、附件、工具输出和 MCP 数据会通过 Droid daemon 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。插件自身的网络请求只有只读的额度调用：把该账号的 API Key 发送到 Factory 官方 `api.factory.ai` 主机上的 `/api/billing/limits`。key 不会出现在配置、日志或用量报告里。
 
-时间线行和任务状态保存在守护进程的 `$PASEO_HOME/plugin-state/droid-multi/v2/` 下，原生对话上下文由 Droid 保存。本地存储并不意味着所有数据都留在本机。
+时间线行和任务状态保存在守护进程的 `$PASEO_HOME/plugin-state/<provider-id>/v2/` 下，原生对话上下文由 Droid 保存。本地存储并不意味着所有数据都留在本机。
 
 与其他插件一样，本插件在 Paseo 守护进程里不受沙箱限制地运行，可以读取本地文件、启动进程来拉起 CLI。它运行时不安装任何东西；声明的构建步骤只按锁文件还原依赖。
 

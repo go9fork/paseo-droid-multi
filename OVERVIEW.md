@@ -33,7 +33,7 @@ Slash commands, including `/compact`, `/context`, and `/limits`, are available f
 
 Prompts, attachments, tool output, and MCP data go to Factory's service through the Droid daemon under your existing Droid, Factory, and MCP settings. The plugin's own network requests are limited to the read-only quota call, which sends the account's API key to `/api/billing/limits` on Factory's official `api.factory.ai` host. Keys never appear in configuration, logs, or usage reports.
 
-Timeline rows and task state are stored on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/`. Droid keeps the native conversation context. Local storage does not mean all data stays on the host.
+Timeline rows and task state are stored on the daemon under `$PASEO_HOME/plugin-state/<provider-id>/v2/`. Droid keeps the native conversation context. Local storage does not mean all data stays on the host.
 
 The plugin runs unsandboxed in the Paseo daemon, like any plugin, and can read local files and start processes to launch the CLI. It installs nothing at runtime; its declared build step restores the packages pinned in the lockfile.
 

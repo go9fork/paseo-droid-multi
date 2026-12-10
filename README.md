@@ -134,7 +134,7 @@ Images, PDFs, and UTF-8 text use Droid's native inputs. ZIP, Office, and other b
 
 ## Storage
 
-Paseo keeps a short reference containing the native session ID, working directory, and `snapshotKey`. Complete timeline rows stay on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/`. Unchanged rows are reused by content hash; manifests and row files are immutable, and a small atomically replaced head keeps the reference stable. A reference points to the latest committed state, not a point-in-time export.
+Paseo keeps a short reference containing the native session ID, working directory, and `snapshotKey`. Complete timeline rows stay on the daemon under `$PASEO_HOME/plugin-state/<provider-id>/v2/`. Unchanged rows are reused by content hash; manifests and row files are immutable, and a small atomically replaced head keeps the reference stable. A reference points to the latest committed state, not a point-in-time export.
 
 Writes happen at checkpoints, not on every text delta. A failed write keeps the previous reference and warns instead of turning completed model work into a failure. A missing, damaged, or identity-mismatched snapshot reports a restore error instead of opening an empty conversation. Storage files are not deleted automatically, so back the directory up with Paseo's agent records.
 
