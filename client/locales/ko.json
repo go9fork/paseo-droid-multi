@@ -1,0 +1,89 @@
+{
+  "screen": {
+    "title": "Droid 계정"
+  },
+  "list": {
+    "intro": "각 계정은 독립된 프로바이더이므로 여러 계정을 동시에 사용할 수 있습니다.",
+    "loading": "계정을 불러오는 중…",
+    "loadFailed": "계정을 불러올 수 없습니다",
+    "retry": "다시 시도",
+    "add": "계정 추가",
+    "addHint": "Factory API 키를 붙여넣으세요",
+    "more": "더 보기",
+    "edit": "편집",
+    "delete": "삭제",
+    "closeMenu": "메뉴 닫기"
+  },
+  "source": {
+    "label": "API 키 출처",
+    "current": "현재: {{- summary}}",
+    "option": {
+      "keep": "현재 값 유지",
+      "keychainRef": "키체인 항목",
+      "env": "환경 변수",
+      "file": "파일",
+      "inline": "API 키"
+    },
+    "hint": {
+      "keep": "현재 키 출처를 변경하지 않습니다.",
+      "keychainRef": "키체인에 이미 있는 항목을 사용합니다. 읽거나 변경하지 않습니다.",
+      "env": "Paseo 데몬의 환경 변수에서 키를 읽습니다.",
+      "file": "파일에서 키를 읽습니다.",
+      "inline": "config.json에 일반 텍스트로 저장됩니다. 키체인을 사용하면 파일에 기록되지 않습니다."
+    },
+    "summary": {
+      "none": "API 키 없음",
+      "keychain": "키체인 · {{- detail}}",
+      "env": "환경 변수 · {{- detail}}",
+      "file": "파일 · {{- detail}}",
+      "cmd": "명령 · {{- detail}}",
+      "inline": "설정 파일의 일반 텍스트"
+    }
+  },
+  "form": {
+    "addTitle": "계정 추가",
+    "editTitle": "계정 편집",
+    "providerId": "프로바이더 ID: {{- id}}",
+    "label": "표시 이름",
+    "labelPlaceholder": "예: 업무용",
+    "service": "키체인 항목 이름",
+    "servicePlaceholder": "예: factory-work",
+    "apiKeyPlaceholder": "API 키를 붙여넣으세요",
+    "apiKey": "API 키",
+    "envName": "변수 이름",
+    "envPlaceholder": "예: FACTORY_WORK_API_KEY",
+    "filePath": "파일 경로",
+    "filePlaceholder": "예: ~/.factory/work.key",
+    "save": "저장",
+    "saving": "저장 중…",
+    "cancel": "취소"
+  },
+  "delete": {
+    "title": "{{- name}}을(를) 삭제할까요?",
+    "note": "설정 항목만 삭제됩니다. 키체인 항목은 그대로 유지됩니다.",
+    "confirm": "삭제",
+    "cancel": "취소"
+  },
+  "notice": {
+    "saved": "{{- name}}을(를) 저장했습니다.",
+    "deleted": "{{- name}}을(를) 삭제했습니다.",
+    "reload": "droid-multi 플러그인을 다시 로드하면 적용됩니다: 설정 → 플러그인, 또는 paseo plugin reload droid-multi를 실행하세요."
+  },
+  "warning": {
+    "keyRejected": "Factory에서 이 API 키를 받아들이지 않았습니다. 올바른지 확인하세요.",
+    "keychainMissing": "키체인 항목 “{{- name}}”을(를) 찾을 수 없습니다. 이 계정을 사용하기 전에 항목이 있는지 확인하세요."
+  },
+  "error": {
+    "required": "필수 항목입니다",
+    "hasSpace": "공백을 사용할 수 없습니다",
+    "suffixFormat": "소문자, 숫자, 하이픈 한 개만 사용하세요",
+    "tooLong": "최대 {{max}}자까지 입력할 수 있습니다",
+    "duplicate": "이미 사용 중입니다",
+    "control": "유효하지 않은 문자가 포함되어 있습니다",
+    "envName": "영문, 숫자, 밑줄만 사용할 수 있으며 숫자로 시작할 수 없습니다",
+    "filePath": "절대 경로 또는 ~/로 시작하는 경로를 입력하세요",
+    "notFound": "계정을 찾을 수 없습니다",
+    "keychainUnsupported": "키체인은 macOS에서만 사용할 수 있습니다",
+    "unknown": "문제가 발생했습니다"
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "screen": {
+    "title": "Cuentas de Droid"
+  },
+  "list": {
+    "intro": "Cada cuenta es un proveedor independiente, así que varias pueden funcionar en paralelo.",
+    "loading": "Cargando cuentas…",
+    "loadFailed": "No se pudieron cargar las cuentas",
+    "retry": "Reintentar",
+    "add": "Añadir cuenta",
+    "addHint": "Pega una clave de API de Factory",
+    "more": "Más acciones",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "closeMenu": "Cerrar menú"
+  },
+  "source": {
+    "label": "Origen de la clave de API",
+    "current": "Actual: {{- summary}}",
+    "option": {
+      "keep": "Mantener actual",
+      "keychainRef": "Elemento del llavero",
+      "env": "Variable de entorno",
+      "file": "Archivo",
+      "inline": "Clave de API"
+    },
+    "hint": {
+      "keep": "Deja sin cambios el origen actual de la clave.",
+      "keychainRef": "Usa un elemento que ya está en el llavero. Nunca se lee ni se modifica.",
+      "env": "Lee la clave de una variable de entorno del daemon de Paseo.",
+      "file": "Lee la clave de un archivo.",
+      "inline": "Se guarda como texto sin cifrar en config.json. El llavero evita que quede en el archivo."
+    },
+    "summary": {
+      "none": "Sin clave de API",
+      "keychain": "Llavero · {{- detail}}",
+      "env": "Variable de entorno · {{- detail}}",
+      "file": "Archivo · {{- detail}}",
+      "cmd": "Comando · {{- detail}}",
+      "inline": "Texto sin cifrar en la configuración"
+    }
+  },
+  "form": {
+    "addTitle": "Añadir cuenta",
+    "editTitle": "Editar cuenta",
+    "providerId": "ID de proveedor: {{- id}}",
+    "label": "Nombre para mostrar",
+    "labelPlaceholder": "p. ej. Trabajo",
+    "service": "Nombre del elemento del llavero",
+    "servicePlaceholder": "p. ej. factory-work",
+    "apiKeyPlaceholder": "Pega tu clave de API",
+    "apiKey": "Clave de API",
+    "envName": "Nombre de la variable",
+    "envPlaceholder": "p. ej. FACTORY_WORK_API_KEY",
+    "filePath": "Ruta del archivo",
+    "filePlaceholder": "p. ej. ~/.factory/work.key",
+    "save": "Guardar",
+    "saving": "Guardando…",
+    "cancel": "Cancelar"
+  },
+  "delete": {
+    "title": "¿Eliminar {{- name}}?",
+    "note": "Solo se elimina la entrada de configuración. Los elementos del llavero se conservan.",
+    "confirm": "Eliminar",
+    "cancel": "Cancelar"
+  },
+  "notice": {
+    "saved": "Se guardó {{- name}}.",
+    "deleted": "Se eliminó {{- name}}.",
+    "reload": "Recarga el plugin droid-multi para aplicar los cambios: Ajustes → Plugins, o ejecuta paseo plugin reload droid-multi."
+  },
+  "warning": {
+    "keyRejected": "Factory no aceptó esta clave de API. Comprueba que sea correcta.",
+    "keychainMissing": "No se encontró el elemento del llavero “{{- name}}”. Asegúrate de que existe antes de usar esta cuenta."
+  },
+  "error": {
+    "required": "Obligatorio",
+    "hasSpace": "No se permiten espacios",
+    "suffixFormat": "Usa minúsculas, dígitos y guiones simples",
+    "tooLong": "Máximo {{max}} caracteres",
+    "duplicate": "Ya está en uso",
+    "control": "Contiene caracteres no válidos",
+    "envName": "Letras, dígitos y guiones bajos; no puede empezar por un dígito",
+    "filePath": "Usa una ruta absoluta o una que empiece por ~/",
+    "notFound": "Cuenta no encontrada",
+    "keychainUnsupported": "El llavero solo está disponible en macOS",
+    "unknown": "Algo salió mal"
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "screen": {
+    "title": "Contas do Droid"
+  },
+  "list": {
+    "intro": "Cada conta é um provedor separado, então várias podem rodar em paralelo.",
+    "loading": "Carregando contas…",
+    "loadFailed": "Não foi possível carregar as contas",
+    "retry": "Tentar novamente",
+    "add": "Adicionar conta",
+    "addHint": "Cole uma chave de API da Factory",
+    "more": "Mais ações",
+    "edit": "Editar",
+    "delete": "Excluir",
+    "closeMenu": "Fechar menu"
+  },
+  "source": {
+    "label": "Origem da chave de API",
+    "current": "Atual: {{- summary}}",
+    "option": {
+      "keep": "Manter atual",
+      "keychainRef": "Item do Chaveiro",
+      "env": "Variável de ambiente",
+      "file": "Arquivo",
+      "inline": "Chave de API"
+    },
+    "hint": {
+      "keep": "Mantém a origem atual da chave sem alterações.",
+      "keychainRef": "Usa um item que já está no Chaveiro. Ele nunca é lido nem alterado.",
+      "env": "Lê a chave de uma variável de ambiente do daemon do Paseo.",
+      "file": "Lê a chave de um arquivo.",
+      "inline": "Armazenada em texto simples no config.json. O Chaveiro evita que ela fique no arquivo."
+    },
+    "summary": {
+      "none": "Nenhuma chave de API",
+      "keychain": "Chaveiro · {{- detail}}",
+      "env": "Variável de ambiente · {{- detail}}",
+      "file": "Arquivo · {{- detail}}",
+      "cmd": "Comando · {{- detail}}",
+      "inline": "Texto simples na configuração"
+    }
+  },
+  "form": {
+    "addTitle": "Adicionar conta",
+    "editTitle": "Editar conta",
+    "providerId": "ID do provedor: {{- id}}",
+    "label": "Nome de exibição",
+    "labelPlaceholder": "ex.: Trabalho",
+    "service": "Nome do item do Chaveiro",
+    "servicePlaceholder": "ex.: factory-work",
+    "apiKeyPlaceholder": "Cole sua chave de API",
+    "apiKey": "Chave de API",
+    "envName": "Nome da variável",
+    "envPlaceholder": "ex.: FACTORY_WORK_API_KEY",
+    "filePath": "Caminho do arquivo",
+    "filePlaceholder": "ex.: ~/.factory/work.key",
+    "save": "Salvar",
+    "saving": "Salvando…",
+    "cancel": "Cancelar"
+  },
+  "delete": {
+    "title": "Excluir {{- name}}?",
+    "note": "Somente a entrada de configuração é removida. Os itens do Chaveiro são mantidos.",
+    "confirm": "Excluir",
+    "cancel": "Cancelar"
+  },
+  "notice": {
+    "saved": "{{- name}} salva.",
+    "deleted": "{{- name}} excluída.",
+    "reload": "Recarregue o plugin droid-multi para aplicar: Configurações → Plugins, ou execute paseo plugin reload droid-multi."
+  },
+  "warning": {
+    "keyRejected": "A Factory não aceitou esta chave de API. Verifique se está correta.",
+    "keychainMissing": "O item do Chaveiro “{{- name}}” não foi encontrado. Confirme que ele existe antes de usar esta conta."
+  },
+  "error": {
+    "required": "Obrigatório",
+    "hasSpace": "Espaços não são permitidos",
+    "suffixFormat": "Use letras minúsculas, dígitos e hifens simples",
+    "tooLong": "No máximo {{max}} caracteres",
+    "duplicate": "Já está em uso",
+    "control": "Contém caracteres inválidos",
+    "envName": "Letras, dígitos e sublinhados; não pode começar com dígito",
+    "filePath": "Use um caminho absoluto ou que comece com ~/",
+    "notFound": "Conta não encontrada",
+    "keychainUnsupported": "O Chaveiro só está disponível no macOS",
+    "unknown": "Algo deu errado"
+  }
+}

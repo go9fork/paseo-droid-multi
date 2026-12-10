@@ -1,0 +1,89 @@
+{
+  "screen": {
+    "title": "Comptes Droid"
+  },
+  "list": {
+    "intro": "Chaque compte est un fournisseur distinct ; plusieurs peuvent donc fonctionner en parallèle.",
+    "loading": "Chargement des comptes…",
+    "loadFailed": "Impossible de charger les comptes",
+    "retry": "Réessayer",
+    "add": "Ajouter un compte",
+    "addHint": "Collez une clé API Factory",
+    "more": "Plus d’actions",
+    "edit": "Modifier",
+    "delete": "Supprimer",
+    "closeMenu": "Fermer le menu"
+  },
+  "source": {
+    "label": "Source de la clé API",
+    "current": "Actuelle : {{- summary}}",
+    "option": {
+      "keep": "Conserver l’actuelle",
+      "keychainRef": "Élément du trousseau",
+      "env": "Variable d’environnement",
+      "file": "Fichier",
+      "inline": "Clé API"
+    },
+    "hint": {
+      "keep": "Laisse la source actuelle de la clé inchangée.",
+      "keychainRef": "Utilise un élément déjà présent dans le trousseau. Il n’est jamais lu ni modifié.",
+      "env": "Lit la clé dans une variable d’environnement du daemon Paseo.",
+      "file": "Lit la clé dans un fichier.",
+      "inline": "Enregistrée en clair dans config.json. Le trousseau évite de l’écrire dans le fichier."
+    },
+    "summary": {
+      "none": "Aucune clé API",
+      "keychain": "Trousseau · {{- detail}}",
+      "env": "Variable d’environnement · {{- detail}}",
+      "file": "Fichier · {{- detail}}",
+      "cmd": "Commande · {{- detail}}",
+      "inline": "Texte en clair dans la configuration"
+    }
+  },
+  "form": {
+    "addTitle": "Ajouter un compte",
+    "editTitle": "Modifier le compte",
+    "providerId": "ID du fournisseur : {{- id}}",
+    "label": "Nom affiché",
+    "labelPlaceholder": "p. ex. Travail",
+    "service": "Nom de l’élément du trousseau",
+    "servicePlaceholder": "p. ex. factory-work",
+    "apiKeyPlaceholder": "Collez votre clé API",
+    "apiKey": "Clé API",
+    "envName": "Nom de la variable",
+    "envPlaceholder": "p. ex. FACTORY_WORK_API_KEY",
+    "filePath": "Chemin du fichier",
+    "filePlaceholder": "p. ex. ~/.factory/work.key",
+    "save": "Enregistrer",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler"
+  },
+  "delete": {
+    "title": "Supprimer {{- name}} ?",
+    "note": "Seule l’entrée de configuration est supprimée. Les éléments du trousseau sont conservés.",
+    "confirm": "Supprimer",
+    "cancel": "Annuler"
+  },
+  "notice": {
+    "saved": "{{- name}} enregistré.",
+    "deleted": "{{- name}} supprimé.",
+    "reload": "Rechargez le plugin droid-multi pour appliquer les changements : Réglages → Plugins, ou exécutez paseo plugin reload droid-multi."
+  },
+  "warning": {
+    "keyRejected": "Factory n’a pas accepté cette clé API. Vérifiez qu’elle est correcte.",
+    "keychainMissing": "L’élément du trousseau « {{- name}} » est introuvable. Assurez-vous qu’il existe avant d’utiliser ce compte."
+  },
+  "error": {
+    "required": "Obligatoire",
+    "hasSpace": "Les espaces ne sont pas autorisés",
+    "suffixFormat": "Utilisez des minuscules, des chiffres et des tirets simples",
+    "tooLong": "{{max}} caractères maximum",
+    "duplicate": "Déjà utilisé",
+    "control": "Contient des caractères non valides",
+    "envName": "Lettres, chiffres et tirets bas ; ne peut pas commencer par un chiffre",
+    "filePath": "Utilisez un chemin absolu ou commençant par ~/",
+    "notFound": "Compte introuvable",
+    "keychainUnsupported": "Le trousseau n’est disponible que sur macOS",
+    "unknown": "Une erreur s’est produite"
+  }
+}

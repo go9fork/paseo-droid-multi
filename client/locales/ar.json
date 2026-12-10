@@ -1,0 +1,89 @@
+{
+  "screen": {
+    "title": "حسابات Droid"
+  },
+  "list": {
+    "intro": "كل حساب مزوّد منفصل، لذا يمكن تشغيل عدة حسابات بالتوازي.",
+    "loading": "جارٍ تحميل الحسابات…",
+    "loadFailed": "تعذّر تحميل الحسابات",
+    "retry": "إعادة المحاولة",
+    "add": "إضافة حساب",
+    "addHint": "الصق مفتاح API من Factory",
+    "more": "المزيد من الإجراءات",
+    "edit": "تعديل",
+    "delete": "حذف",
+    "closeMenu": "إغلاق القائمة"
+  },
+  "source": {
+    "label": "مصدر مفتاح API",
+    "current": "الحالي: {{- summary}}",
+    "option": {
+      "keep": "إبقاء الحالي",
+      "keychainRef": "عنصر في سلسلة المفاتيح",
+      "env": "متغيّر بيئة",
+      "file": "ملف",
+      "inline": "مفتاح API"
+    },
+    "hint": {
+      "keep": "يُبقي مصدر المفتاح الحالي دون تغيير.",
+      "keychainRef": "يستخدم عنصرًا موجودًا في سلسلة المفاتيح. لا تتم قراءته ولا تعديله أبدًا.",
+      "env": "يقرأ المفتاح من متغيّر بيئة لعملية Paseo الخلفية.",
+      "file": "يقرأ المفتاح من ملف.",
+      "inline": "يُحفظ كنص عادي في config.json. تتيح لك سلسلة المفاتيح إبقاءه خارج الملف."
+    },
+    "summary": {
+      "none": "لا يوجد مفتاح API",
+      "keychain": "سلسلة المفاتيح · {{- detail}}",
+      "env": "متغيّر بيئة · {{- detail}}",
+      "file": "ملف · {{- detail}}",
+      "cmd": "أمر · {{- detail}}",
+      "inline": "نص عادي في الإعدادات"
+    }
+  },
+  "form": {
+    "addTitle": "إضافة حساب",
+    "editTitle": "تعديل الحساب",
+    "providerId": "معرّف المزوّد: {{- id}}",
+    "label": "الاسم المعروض",
+    "labelPlaceholder": "مثال: العمل",
+    "service": "اسم عنصر سلسلة المفاتيح",
+    "servicePlaceholder": "مثال: factory-work",
+    "apiKeyPlaceholder": "الصق مفتاح API الخاص بك",
+    "apiKey": "مفتاح API",
+    "envName": "اسم المتغيّر",
+    "envPlaceholder": "مثال: FACTORY_WORK_API_KEY",
+    "filePath": "مسار الملف",
+    "filePlaceholder": "مثال: ~/.factory/work.key",
+    "save": "حفظ",
+    "saving": "جارٍ الحفظ…",
+    "cancel": "إلغاء"
+  },
+  "delete": {
+    "title": "هل تريد حذف {{- name}}؟",
+    "note": "يُحذف إدخال الإعدادات فقط. تبقى عناصر سلسلة المفاتيح كما هي.",
+    "confirm": "حذف",
+    "cancel": "إلغاء"
+  },
+  "notice": {
+    "saved": "تم حفظ {{- name}}.",
+    "deleted": "تم حذف {{- name}}.",
+    "reload": "أعد تحميل الإضافة droid-multi لتطبيق التغييرات: الإعدادات ← الإضافات، أو نفّذ paseo plugin reload droid-multi."
+  },
+  "warning": {
+    "keyRejected": "لم تقبل Factory مفتاح API هذا. تأكد من صحته.",
+    "keychainMissing": "لم يتم العثور على عنصر سلسلة المفاتيح “{{- name}}”. تأكد من وجوده قبل استخدام هذا الحساب."
+  },
+  "error": {
+    "required": "مطلوب",
+    "hasSpace": "المسافات غير مسموح بها",
+    "suffixFormat": "استخدم أحرفًا صغيرة وأرقامًا وشرطات مفردة",
+    "tooLong": "الحد الأقصى {{max}} حرفًا",
+    "duplicate": "مستخدم بالفعل",
+    "control": "يحتوي على أحرف غير صالحة",
+    "envName": "أحرف وأرقام وشرطات سفلية؛ ولا يمكن أن يبدأ برقم",
+    "filePath": "استخدم مسارًا مطلقًا أو مسارًا يبدأ بـ ~/",
+    "notFound": "الحساب غير موجود",
+    "keychainUnsupported": "سلسلة المفاتيح متاحة على macOS فقط",
+    "unknown": "حدث خطأ ما"
+  }
+}

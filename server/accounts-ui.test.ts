@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ERROR_CODES, KEY_MODES, WARNING_CODES, referenceFor, validateLabel, validateService, validateSuffix, validateValue } from "../shared/accounts-validation";
 import en from "../client/locales/en.json";
-import zhCN from "../client/locales/zh-CN.json";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -57,13 +56,29 @@ test("前缀由方式决定", () => {
   assert.equal(referenceFor("file", "", "~/k"), "file:~/k");
 });
 
-test("语言包：英文是源，简体中文的键与占位符与之完全一致", () => {
+// Paseo's language picker offers these; a plugin falls back to English for any it lacks.
+const PASEO_LOCALES = ["ar", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"];
+
+test("语言包：英文是源，Paseo 支持的每种语言的键与占位符与之完全一致", async () => {
+  const files = (await readdir(path.join(root, "client/locales"))).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5));
+  assert.deepEqual(files.filter((name) => name !== "en").sort(), [...PASEO_LOCALES].sort());
   const source = flatten(en);
-  const zh = flatten(zhCN);
-  assert.deepEqual(Object.keys(zh).sort(), Object.keys(source).sort());
-  for (const key of Object.keys(source)) {
-    assert.ok(zh[key].trim() && source[key].trim(), key);
-    assert.deepEqual(placeholders(zh[key]), placeholders(source[key]), key);
+  for (const locale of PASEO_LOCALES) {
+    const translated = flatten(JSON.parse(await readFile(path.join(root, "client/locales", `${locale}.json`), "utf8")));
+    assert.deepEqual(Object.keys(translated).sort(), Object.keys(source).sort(), locale);
+    for (const key of Object.keys(source)) {
+      assert.ok(translated[key].trim() && source[key].trim(), `${locale} ${key}`);
+      assert.deepEqual(placeholders(translated[key]), placeholders(source[key]), `${locale} ${key}`);
+    }
+  }
+});
+
+test("每种语言文件都已注册，插件清单里的简介翻译与之一致", async () => {
+  const messages = await readFile(path.join(root, "client/messages.ts"), "utf8");
+  const manifest = JSON.parse(await readFile(path.join(root, "paseo-plugin.json"), "utf8")) as { translations: Record<string, { description: string }> };
+  for (const locale of PASEO_LOCALES) {
+    assert.ok(messages.includes(`./locales/${locale}.json`), `${locale} 未在 messages.ts 注册`);
+    assert.ok(manifest.translations[locale]?.description.trim(), `${locale} 缺少清单简介`);
   }
 });
 

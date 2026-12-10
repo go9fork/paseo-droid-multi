@@ -9,6 +9,27 @@
     "paseo": ">=0.13.0"
   },
   "translations": {
+    "ar": {
+      "description": "Factory Droid داخل Paseo: حسابات متعددة، وتوجيه المهام، والمرفقات، وأوامر الشرطة المائلة، وحصة الحساب."
+    },
+    "es": {
+      "description": "Factory Droid en Paseo con varias cuentas, dirección de tareas, archivos adjuntos, comandos con barra y cuota de cuenta."
+    },
+    "fr": {
+      "description": "Factory Droid dans Paseo avec plusieurs comptes, pilotage en cours de tâche, pièces jointes, commandes slash et quota de compte."
+    },
+    "ja": {
+      "description": "Paseo で Factory Droid を使えます。複数アカウント、ステアリング、添付ファイル、スラッシュコマンド、アカウントのクォータに対応します。"
+    },
+    "ko": {
+      "description": "Paseo에서 Factory Droid를 사용합니다. 다중 계정, 스티어링, 첨부 파일, 슬래시 명령, 계정 할당량을 지원합니다."
+    },
+    "pt-BR": {
+      "description": "Factory Droid no Paseo com várias contas, direcionamento de tarefas, anexos, comandos com barra e cota da conta."
+    },
+    "ru": {
+      "description": "Factory Droid в Paseo: несколько аккаунтов, управление ходом задачи, вложения, слэш-команды и квота аккаунта."
+    },
     "zh-CN": {
       "description": "在 Paseo 里使用 Factory Droid：多账号、转向、附件、斜杠命令和账号额度。"
     }

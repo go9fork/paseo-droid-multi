@@ -1,0 +1,89 @@
+{
+  "screen": {
+    "title": "Droid アカウント"
+  },
+  "list": {
+    "intro": "各アカウントは独立したプロバイダなので、複数を並行して使えます。",
+    "loading": "アカウントを読み込み中…",
+    "loadFailed": "アカウントを読み込めませんでした",
+    "retry": "再試行",
+    "add": "アカウントを追加",
+    "addHint": "Factory の API キーを貼り付けます",
+    "more": "その他の操作",
+    "edit": "編集",
+    "delete": "削除",
+    "closeMenu": "メニューを閉じる"
+  },
+  "source": {
+    "label": "API キーの取得元",
+    "current": "現在：{{- summary}}",
+    "option": {
+      "keep": "現在のまま",
+      "keychainRef": "キーチェーン項目",
+      "env": "環境変数",
+      "file": "ファイル",
+      "inline": "API キー"
+    },
+    "hint": {
+      "keep": "現在のキーの取得元を変更しません。",
+      "keychainRef": "キーチェーンにある既存の項目を使います。読み取りも変更もしません。",
+      "env": "Paseo デーモンの環境変数からキーを読み取ります。",
+      "file": "ファイルからキーを読み取ります。",
+      "inline": "config.json に平文で保存されます。キーチェーンを使えばファイルに書き込まれません。"
+    },
+    "summary": {
+      "none": "API キー未設定",
+      "keychain": "キーチェーン · {{- detail}}",
+      "env": "環境変数 · {{- detail}}",
+      "file": "ファイル · {{- detail}}",
+      "cmd": "コマンド · {{- detail}}",
+      "inline": "設定ファイル内の平文"
+    }
+  },
+  "form": {
+    "addTitle": "アカウントを追加",
+    "editTitle": "アカウントを編集",
+    "providerId": "プロバイダ ID：{{- id}}",
+    "label": "表示名",
+    "labelPlaceholder": "例：仕事用",
+    "service": "キーチェーン項目名",
+    "servicePlaceholder": "例：factory-work",
+    "apiKeyPlaceholder": "API キーを貼り付け",
+    "apiKey": "API キー",
+    "envName": "変数名",
+    "envPlaceholder": "例：FACTORY_WORK_API_KEY",
+    "filePath": "ファイルパス",
+    "filePlaceholder": "例：~/.factory/work.key",
+    "save": "保存",
+    "saving": "保存中…",
+    "cancel": "キャンセル"
+  },
+  "delete": {
+    "title": "{{- name}} を削除しますか？",
+    "note": "設定の項目だけが削除されます。キーチェーンの項目は残ります。",
+    "confirm": "削除",
+    "cancel": "キャンセル"
+  },
+  "notice": {
+    "saved": "{{- name}} を保存しました。",
+    "deleted": "{{- name}} を削除しました。",
+    "reload": "droid-multi プラグインを再読み込みすると反映されます：設定 → プラグイン、または paseo plugin reload droid-multi を実行してください。"
+  },
+  "warning": {
+    "keyRejected": "Factory がこの API キーを受け付けませんでした。正しいか確認してください。",
+    "keychainMissing": "キーチェーン項目「{{- name}}」が見つかりません。このアカウントを使う前に存在することを確認してください。"
+  },
+  "error": {
+    "required": "必須です",
+    "hasSpace": "スペースは使えません",
+    "suffixFormat": "小文字、数字、単一のハイフンを使ってください",
+    "tooLong": "{{max}} 文字以内で入力してください",
+    "duplicate": "すでに使われています",
+    "control": "無効な文字が含まれています",
+    "envName": "英字、数字、アンダースコアのみ。数字で始めることはできません",
+    "filePath": "絶対パスまたは ~/ で始まるパスを指定してください",
+    "notFound": "アカウントが見つかりません",
+    "keychainUnsupported": "キーチェーンは macOS でのみ利用できます",
+    "unknown": "問題が発生しました"
+  }
+}

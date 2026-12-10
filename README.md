@@ -60,7 +60,7 @@ If `paseo` is not on your PATH, the macOS desktop app bundles it at `/Applicatio
 
 ## Multiple accounts
 
-Open **Settings → Plugins**, then the **Droid accounts** page of Droid Multi. The page follows the app language.
+Open **Settings → Plugins**, then the **Droid accounts** page of Droid Multi. The page follows the app language and is translated into every language Paseo offers (Arabic, English, Spanish, French, Japanese, Korean, Brazilian Portuguese, Russian, Simplified Chinese). The translations other than English and Simplified Chinese are machine-written and have not been reviewed by native speakers; corrections are welcome.
 
 - The list shows one account per row. The `···` menu at the end of a row edits or deletes the account; clicking the row also edits it.
 - **Add account** and **Edit** open the same dialog.
