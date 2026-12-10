@@ -29,13 +29,6 @@ test("missing or invalid multipliers never invent a price or leak non-JSON value
   assert.equal(presentCatalog([disabled]).models.length, 0);
 });
 
-test("models are kept adjacent per vendor in first-seen order and carry the vendor as description", () => {
-  const entry = (id: string, modelProvider: string) => ({ ...model(1), id, displayName: id, modelProvider }) as unknown as ModelInfo;
-  const catalog = presentCatalog([entry("a1", "anthropic"), entry("f1", "factory"), entry("o1", "openai"), entry("a2", "anthropic"), entry("f2", "factory")]);
-  assert.deepEqual(catalog.models.map((item) => item.id), ["a1", "a2", "f1", "f2", "o1"]);
-  assert.deepEqual(catalog.models.map((item) => item.description), ["Anthropic", "Anthropic", "Factory", "Factory", "OpenAI"]);
-});
-
 test("session mode picker follows organization autonomy availability, including Ask and Spec", () => {
   for (const [levels, expected] of [
     [undefined, ["ask", "spec", "auto-low", "auto-medium", "auto-high"]],

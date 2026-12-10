@@ -214,7 +214,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
   const keychainMode = draft.mode === "keychainRef";
   const needsValue = draft.mode !== "keep" && draft.mode !== "keychainRef";
   const valueLabel = { inline: "form.apiKey", env: "form.envName", file: "form.filePath" } as const;
-  const valuePlaceholder = { env: "form.envPlaceholder", file: "form.filePlaceholder" } as const;
+  const valuePlaceholder = { inline: "form.apiKeyPlaceholder", env: "form.envPlaceholder", file: "form.filePlaceholder" } as const;
   const secret = draft.mode === "inline";
   const general = serverError?.field === "general" ? errorText(t, serverError.error) : null;
 
@@ -225,7 +225,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
           {isNew ? (
             <FieldBlock theme={theme} label={t("form.suffix")} hint={t("form.suffixHint")} error={errorFor("suffix")}>
               <Input
-                theme={theme} prefix={PREFIX} value={draft.suffix} placeholder="b" disabled={busy} invalid={!!errorFor("suffix")}
+                theme={theme} prefix={PREFIX} value={draft.suffix} placeholder={t("form.suffixPlaceholder")} disabled={busy} invalid={!!errorFor("suffix")}
                 onChangeText={(suffix) => change({ suffix }, "suffix")} onBlur={touch("suffix")}
               />
             </FieldBlock>

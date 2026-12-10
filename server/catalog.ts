@@ -45,26 +45,6 @@ function localTime(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-const VENDOR_LABELS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", xai: "xAI", factory: "Factory" };
-
-function vendorLabel(provider: string | undefined): string | undefined {
-  if (!provider) return undefined;
-  return VENDOR_LABELS[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
-}
-
-/** Keep each vendor's models adjacent (vendors in first-seen order), as Droid's own picker groups them. */
-function groupByVendor(models: ModelInfo[]): ModelInfo[] {
-  const order = new Map<string, number>();
-  for (const model of models) {
-    const key = model.modelProvider ?? "";
-    if (!order.has(key)) order.set(key, order.size);
-  }
-  return models
-    .map((model, index) => ({ model, index, rank: order.get(model.modelProvider ?? "") ?? 0 }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((entry) => entry.model);
-}
-
 /**
  * With `standard` unavailable, Standard-pool models are marked not selectable.
  * Paseo's picker hides such models (it has no greyed-out state), but they stay in
@@ -73,7 +53,7 @@ function groupByVendor(models: ModelInfo[]): ModelInfo[] {
 export function presentCatalog(models: ModelInfo[], standard?: StandardUsage): ProviderCatalog {
   const blocked = standard?.status === "unavailable" ? standard : undefined;
   return {
-    models: groupByVendor(models.filter((model) => !model.disabled)).map((model) => {
+    models: models.filter((model) => !model.disabled).map((model) => {
       const multiplier = typeof model.tokenMultiplier === "number" && Number.isFinite(model.tokenMultiplier) && model.tokenMultiplier >= 0
         ? model.tokenMultiplier : undefined;
       const unavailable = blocked !== undefined && billingPool(model) === "standard";
@@ -85,7 +65,7 @@ export function presentCatalog(models: ModelInfo[], standard?: StandardUsage): P
           description: blocked.resetAt
             ? `Standard usage limit reached. Available again ${localTime(blocked.resetAt)}.`
             : "Standard usage limit reached.",
-        } : vendorLabel(model.modelProvider) === undefined ? {} : { description: vendorLabel(model.modelProvider) }),
+        } : {}),
         thinkingOptions: model.supportedReasoningEfforts.map((id) => ({ id, label: id })),
         defaultThinkingOptionId: model.defaultReasoningEffort,
         metadata: {

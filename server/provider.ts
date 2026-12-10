@@ -64,7 +64,7 @@ export interface DroidDependencies {
   version?: (launch: ProviderLaunch) => Promise<string | undefined>;
   /** 把 FACTORY_API_KEY 里的 keychain:/env:/file:/cmd: 引用解析成真实 key。 */
   resolveEnv?: typeof resolveApiKeyEnv;
-  /** Whether the account's Standard pool is usable; undefined greys nothing out. */
+  /** Whether the account's Standard pool is usable; undefined leaves the catalog unfiltered. */
   standardUsage?: (request: StandardUsageRequest) => Promise<StandardUsage | undefined>;
   limits?: (env: Readonly<Record<string, string>>, source: undefined, account: DroidAccount) => Promise<string>;
   commandTimeoutMs?: number;
