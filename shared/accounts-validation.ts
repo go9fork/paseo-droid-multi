@@ -9,7 +9,7 @@ export const ERROR_CODES = [
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
-export const WARNING_CODES = ["keychainMissing"] as const;
+export const WARNING_CODES = ["keychainMissing", "keyRejected"] as const;
 
 export interface FieldError { code: ErrorCode; params?: Record<string, string | number> }
 

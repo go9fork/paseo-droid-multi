@@ -9,6 +9,8 @@ export const AccountSummary = z.object({
   /** 账号标识后缀。provider ID = droid-multi-<后缀>，创建后不可修改。 */
   suffix: z.string(),
   label: z.string(),
+  /** The Factory account's email, when it could be read with the account's key. */
+  email: z.string().optional(),
   keySource: z.enum(KEY_SOURCES),
   /** 钥匙串条目名、环境变量名、文件路径、命令数组文本；inline 与 none 没有。从不包含 key 本身。 */
   keyDetail: z.string().optional(),
@@ -31,9 +33,11 @@ const failure = z.object({
 export const saveAccount = defineRpc({
   name: "droid-multi.accounts.save",
   input: z.object({
-    suffix: z.string(),
-    label: z.string(),
-    /** true 表示新增：账号标识不能与已有账号重复；false 表示编辑已有账号。 */
+    /** 编辑时必填；新增时忽略，账号编号由服务端分配。 */
+    suffix: z.string().optional(),
+    /** 编辑时必填；新增时可省略，默认取账号邮箱。 */
+    label: z.string().optional(),
+    /** true 表示新增；false 表示编辑已有账号。 */
     create: z.boolean(),
     keyMode: z.enum(KEY_MODES),
     /** keychainRef 的钥匙串条目名。 */
@@ -42,7 +46,7 @@ export const saveAccount = defineRpc({
     value: z.string().optional(),
   }),
   output: z.union([
-    z.object({ ok: z.literal(true), id: z.string(), warning: z.object({ code: z.string(), params: z.record(z.string(), z.string()).optional() }).optional() }),
+    z.object({ ok: z.literal(true), id: z.string(), label: z.string(), warning: z.object({ code: z.string(), params: z.record(z.string(), z.string()).optional() }).optional() }),
     failure,
   ]),
 });

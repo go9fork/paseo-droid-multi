@@ -8,7 +8,7 @@
     "loadFailed": "无法读取账号",
     "retry": "重试",
     "add": "添加账号",
-    "addHint": "使用另一个 Factory API Key",
+    "addHint": "粘贴一个 Factory API Key",
     "more": "更多操作",
     "edit": "编辑",
     "delete": "删除",
@@ -16,19 +16,20 @@
   },
   "source": {
     "label": "API Key 来源",
+    "current": "当前：{{- summary}}",
     "option": {
       "keep": "保持不变",
       "keychainRef": "钥匙串条目",
       "env": "环境变量",
       "file": "文件",
-      "inline": "明文"
+      "inline": "API Key"
     },
     "hint": {
       "keep": "不修改当前的 Key 来源。",
       "keychainRef": "使用钥匙串里已有的条目，不会读取或修改它。",
       "env": "从 Paseo 守护进程的环境变量读取 Key。",
       "file": "从文件读取 Key。",
-      "inline": "以明文保存在 config.json 里，不推荐。"
+      "inline": "以明文保存在 config.json 里；用钥匙串可以不把 Key 写进文件。"
     },
     "summary": {
       "none": "未配置 API Key",
@@ -42,9 +43,6 @@
   "form": {
     "addTitle": "添加账号",
     "editTitle": "编辑账号",
-    "suffix": "账号标识",
-    "suffixPlaceholder": "例如 work",
-    "suffixHint": "小写字母、数字和连字符，创建后不能修改。",
     "providerId": "Provider ID：{{- id}}",
     "label": "显示名",
     "labelPlaceholder": "例如 工作账号",
@@ -61,17 +59,18 @@
     "cancel": "取消"
   },
   "delete": {
-    "title": "删除 {{- id}}？",
+    "title": "删除 {{- name}}？",
     "note": "只删除配置项，不会删除钥匙串里的条目。",
     "confirm": "删除",
     "cancel": "取消"
   },
   "notice": {
-    "saved": "已保存 {{- id}}。",
-    "deleted": "已删除 {{- id}}。",
+    "saved": "已保存 {{- name}}。",
+    "deleted": "已删除 {{- name}}。",
     "reload": "重载 droid-multi 插件后生效：设置 → 插件，或运行 paseo plugin reload droid-multi。"
   },
   "warning": {
+    "keyRejected": "Factory 没有接受这个 API Key，请检查是否正确。",
     "keychainMissing": "没有找到钥匙串条目“{{- name}}”，使用该账号前请确认它存在。"
   },
   "error": {

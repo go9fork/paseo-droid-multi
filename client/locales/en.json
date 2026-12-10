@@ -8,7 +8,7 @@
     "loadFailed": "Couldn't load accounts",
     "retry": "Retry",
     "add": "Add account",
-    "addHint": "Use another Factory API key",
+    "addHint": "Paste a Factory API key",
     "more": "More actions",
     "edit": "Edit",
     "delete": "Delete",
@@ -16,19 +16,20 @@
   },
   "source": {
     "label": "API key source",
+    "current": "Current: {{- summary}}",
     "option": {
       "keep": "Keep current",
       "keychainRef": "Keychain item",
       "env": "Environment variable",
       "file": "File",
-      "inline": "Plain text"
+      "inline": "API key"
     },
     "hint": {
       "keep": "Leave the current key source unchanged.",
       "keychainRef": "Use an item already in Keychain. It is never read or changed.",
       "env": "Read the key from an environment variable of the Paseo daemon.",
       "file": "Read the key from a file.",
-      "inline": "Stored as plain text in config.json. Not recommended."
+      "inline": "Stored as plain text in config.json. Keychain keeps it out of the file."
     },
     "summary": {
       "none": "No API key set",
@@ -42,9 +43,6 @@
   "form": {
     "addTitle": "Add account",
     "editTitle": "Edit account",
-    "suffix": "Account ID",
-    "suffixPlaceholder": "e.g. work",
-    "suffixHint": "Lowercase letters, digits and hyphens. Can't be changed after creation.",
     "providerId": "Provider ID: {{- id}}",
     "label": "Display name",
     "labelPlaceholder": "e.g. Work",
@@ -61,17 +59,18 @@
     "cancel": "Cancel"
   },
   "delete": {
-    "title": "Delete {{- id}}?",
+    "title": "Delete {{- name}}?",
     "note": "Only the config entry is removed. Keychain items are kept.",
     "confirm": "Delete",
     "cancel": "Cancel"
   },
   "notice": {
-    "saved": "Saved {{- id}}.",
-    "deleted": "Deleted {{- id}}.",
+    "saved": "Saved {{- name}}.",
+    "deleted": "Deleted {{- name}}.",
     "reload": "Reload the droid-multi plugin to apply: Settings → Plugins, or run paseo plugin reload droid-multi."
   },
   "warning": {
+    "keyRejected": "Factory didn't accept this API key. Check that it's correct.",
     "keychainMissing": "Keychain item “{{- name}}” wasn't found. Make sure it exists before using this account."
   },
   "error": {

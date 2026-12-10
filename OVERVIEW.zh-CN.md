@@ -10,7 +10,7 @@ Paseo 把插件作为守护进程子进程启动。插件用 SDK 的 `startDaemo
 
 需要 Node.js 22 或更新版本、Paseo 0.13.0 或更新版本、已安装的 Factory Droid CLI 1.26.0 或更新版本（已在 1.30.0 上验证），以及每个账号各自的 Factory API Key。插件不会下载 CLI，也不再复用 CLI 自己的登录。
 
-账号在「设置 → 插件 → Droid Multi → Droid 账号」里管理。每个账号有显示名、固定的 `droid-multi-<标识>` provider ID，以及 API Key 来源：macOS 钥匙串里已有的条目、环境变量、文件，或配置里的明文。页面不会要求输入 `keychain:`、`env:` 等前缀，不会创建或读取钥匙串条目，并对每个字段做校验。同样的设置也可以手写进 `config.json`，各引用写法见 README。
+账号在「设置 → 插件 → Droid Multi → Droid 账号」里管理。添加账号只需填 API Key（macOS 钥匙串里已有的条目、环境变量、文件，或配置里的明文）。账号编号由插件自动分配，显示名下方会显示这个 Key 对应的 Factory 邮箱，显示名默认取邮箱 `@` 前面的部分，可以修改。页面不会要求输入 `keychain:`、`env:` 等前缀，不会创建或修改钥匙串条目，并对每个字段做校验。同样的设置也可以手写进 `config.json`，各引用写法见 README。
 
 每个账号都需要自己的 key，所有账号地位相同，没有内置默认账号。额度按账号、用该账号的 key 读取。
 

@@ -10,7 +10,7 @@ Paseo starts the plugin as a daemon subprocess. The plugin uses the SDK's `start
 
 Requires Node.js 22 or later, Paseo 0.13.0 or later, the Factory Droid CLI 1.26.0 or later (tested with 1.30.0) installed, and a Factory API key for every account. The CLI is not downloaded by the plugin, and its own login is no longer reused.
 
-Accounts are managed on **Settings → Plugins → Droid Multi → Droid accounts**. Each account has a display name, a fixed `droid-multi-<id>` provider ID, and a choice of API key source: an existing macOS Keychain item, an environment variable, a file, or plain text in the configuration. The page never asks for a `keychain:` or `env:` prefix, never creates or reads Keychain items, and validates every field. The same settings can be written by hand in `config.json`; the README documents the key reference forms.
+Accounts are managed on **Settings → Plugins → Droid Multi → Droid accounts**. Adding an account asks only for its API key (an existing macOS Keychain item, an environment variable, a file, or plain text in the configuration). The plugin numbers the account itself and shows the Factory email the key belongs to under the display name, which defaults to the part of the email before the `@` and can be edited. The page never asks for a `keychain:` or `env:` prefix, never creates or modifies Keychain items, and validates every field. The same settings can be written by hand in `config.json`; the README documents the key reference forms.
 
 Every account needs its own key, and all accounts are equal: there is no built-in default account. Quota is read per account with that account's key.
 

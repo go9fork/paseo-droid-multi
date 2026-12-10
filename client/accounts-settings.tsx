@@ -4,17 +4,15 @@ import { useRpc, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugi
 import { Icon, Modal, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { listAccounts, removeAccount, saveAccount, type AccountSummary } from "../shared/accounts-rpc";
 import {
-  KEY_MODES, validateLabel, validateService, validateSuffix, validateValue, type FieldError, type KeyMode,
+  KEY_MODES, validateLabel, validateService, validateValue, type FieldError, type KeyMode,
 } from "../shared/accounts-validation";
 import { errorKey, messages, type Translate } from "./messages";
 import { useDismissOnOutsidePress } from "./web";
 
 type Theme = PluginSurfaceProps["theme"];
-type Field = "suffix" | "label" | "service" | "value" | "general";
+type Field = "label" | "service" | "value" | "general";
 type Errors = Partial<Record<Field, FieldError>>;
 type Editing = { kind: "new" } | { kind: "edit"; suffix: string };
-
-const PREFIX = "droid-multi-";
 
 function useT(): Translate {
   return useTranslation(messages).t as unknown as Translate;
@@ -30,6 +28,8 @@ function summarize(t: Translate, account: AccountSummary): string {
 }
 
 /** react-native-web 在悬停时给 style 回调传 hovered；原生端没有，视为 false。 */
+const MODE_ORDER: readonly KeyMode[] = ["keep", "inline", "keychainRef", "env", "file"];
+
 const isHovered = (state: unknown): boolean => Boolean((state as { hovered?: boolean }).hovered);
 
 function Label({ theme, children }: { theme: Theme; children: ReactNode }) {
@@ -126,16 +126,15 @@ function OptionChips<Value extends string>({ theme, value, options, onChange, di
   );
 }
 
-interface Draft { suffix: string; label: string; mode: KeyMode; service: string; value: string }
+interface Draft { label: string; mode: KeyMode; service: string; value: string }
 
-function check(draft: Draft, isNew: boolean, taken: readonly string[]): Errors {
+function check(draft: Draft, isNew: boolean): Errors {
   const errors: Errors = {};
-  if (isNew) {
-    const error = validateSuffix(draft.suffix, taken);
-    if (error) errors.suffix = error;
+  // A new account has no display-name field: it is named after the Factory account.
+  if (!isNew) {
+    const label = validateLabel(draft.label);
+    if (label) errors.label = label;
   }
-  const label = validateLabel(draft.label);
-  if (label) errors.label = label;
   if (draft.mode === "keychainRef") {
     const service = validateService(draft.service);
     if (service) errors.service = service;
@@ -148,25 +147,23 @@ function check(draft: Draft, isNew: boolean, taken: readonly string[]): Errors {
 interface DialogProps {
   theme: Theme;
   account: AccountSummary | null;
-  accounts: readonly AccountSummary[];
   keychainAvailable: boolean;
   onClose(): void;
-  onSaved(id: string, warning?: string): void;
+  onSaved(name: string, warning?: string): void;
 }
 
-function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, onSaved }: DialogProps) {
+function AccountDialog({ theme, account, keychainAvailable, onClose, onSaved }: DialogProps) {
   const t = useT();
   const save = useRpc(saveAccount);
   const isNew = account === null;
-  const taken = useMemo(() => accounts.map((entry) => entry.suffix).filter(Boolean), [accounts]);
   const modes = useMemo(
-    () => KEY_MODES.filter((mode) => (isNew ? mode !== "keep" : true) && (keychainAvailable || mode !== "keychainRef")),
+    () => KEY_MODES.filter((mode) => (isNew ? mode !== "keep" : true) && (keychainAvailable || mode !== "keychainRef"))
+      .sort((a, b) => MODE_ORDER.indexOf(a) - MODE_ORDER.indexOf(b)),
     [isNew, keychainAvailable],
   );
   const [draft, setDraft] = useState<Draft>({
-    suffix: account?.suffix ?? "",
     label: account?.label ?? "",
-    mode: isNew ? (keychainAvailable ? "keychainRef" : "env") : "keep",
+    mode: isNew ? "inline" : "keep",
     service: account?.keySource === "keychain" ? account.keyDetail ?? "" : "",
     value: "",
   });
@@ -177,7 +174,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
 
-  const errors = useMemo(() => check(draft, isNew, taken), [draft, isNew, taken]);
+  const errors = useMemo(() => check(draft, isNew), [draft, isNew]);
   const change = useCallback((patch: Partial<Draft>, field?: Field) => {
     setDraft((previous) => ({ ...previous, ...patch }));
     setServerError(null);
@@ -197,19 +194,19 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
     setBusy(true); setServerError(null);
     try {
       const result = await save({
-        suffix: draft.suffix, label: draft.label, create: isNew, keyMode: draft.mode,
-        service: draft.service, value: draft.value,
+        create: isNew, keyMode: draft.mode, service: draft.service, value: draft.value,
+        ...(isNew ? {} : { suffix: account?.suffix, label: draft.label }),
       });
       if (!mounted.current) return;
       if (result.ok) {
-        onSaved(result.id, result.warning ? t(`warning.${result.warning.code}`, result.warning.params) : undefined);
+        onSaved(result.label, result.warning ? t(`warning.${result.warning.code}`, result.warning.params) : undefined);
         return;
       }
-      setServerError({ field: result.field, error: { code: result.code as FieldError["code"], params: result.params } });
+      setServerError({ field: result.field === "suffix" ? "general" : result.field, error: { code: result.code as FieldError["code"], params: result.params } });
     } catch {
       if (mounted.current) setServerError({ field: "general", error: { code: "unknown" } });
     } finally { if (mounted.current) setBusy(false); }
-  }, [errors, busy, save, draft, isNew, onSaved, t]);
+  }, [errors, busy, save, draft, isNew, account, onSaved, t]);
 
   const keychainMode = draft.mode === "keychainRef";
   const needsValue = draft.mode !== "keep" && draft.mode !== "keychainRef";
@@ -222,24 +219,19 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
     <Modal open title={t(isNew ? "form.addTitle" : "form.editTitle")} icon={<Icon name="Users" size={18} color={theme.colors.foreground} />} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <Modal.Content>
         <View style={{ gap: 16 }}>
-          {isNew ? (
-            <FieldBlock theme={theme} label={t("form.suffix")} hint={t("form.suffixHint")} error={errorFor("suffix")}>
-              <Input
-                theme={theme} prefix={PREFIX} value={draft.suffix} placeholder={t("form.suffixPlaceholder")} disabled={busy} invalid={!!errorFor("suffix")}
-                onChangeText={(suffix) => change({ suffix }, "suffix")} onBlur={touch("suffix")}
-              />
-            </FieldBlock>
-          ) : (
-            <Hint theme={theme}>{t("form.providerId", { id: account?.id ?? "" })}</Hint>
+          {isNew ? null : (
+            <>
+              <Hint theme={theme}>{t("form.providerId", { id: account?.id ?? "" })}</Hint>
+              <FieldBlock theme={theme} label={t("form.label")} error={errorFor("label")}>
+                <Input
+                  theme={theme} value={draft.label} placeholder={t("form.labelPlaceholder")} disabled={busy} invalid={!!errorFor("label")}
+                  onChangeText={(label) => change({ label }, "label")} onBlur={touch("label")}
+                />
+              </FieldBlock>
+            </>
           )}
-          <FieldBlock theme={theme} label={t("form.label")} error={errorFor("label")}>
-            <Input
-              theme={theme} value={draft.label} placeholder={t("form.labelPlaceholder")} disabled={busy} invalid={!!errorFor("label")}
-              onChangeText={(label) => change({ label }, "label")} onBlur={touch("label")}
-            />
-          </FieldBlock>
           <>
-              <FieldBlock theme={theme} label={t("source.label")} hint={t(`source.hint.${draft.mode}`)}>
+              <FieldBlock theme={theme} label={t("source.label")} hint={draft.mode === "keep" && account ? t("source.current", { summary: summarize(t, account) }) : t(`source.hint.${draft.mode}`)}>
                 <OptionChips
                   theme={theme} value={draft.mode} disabled={busy}
                   options={modes.map((mode) => ({ value: mode, label: t(`source.option.${mode}`) }))}
@@ -329,7 +321,7 @@ function AccountRow({ theme, account, first, menuOpen, confirming, busy, onToggl
         <Avatar theme={theme} text={(account.label.trim()[0] ?? "D").toUpperCase()} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>{account.label}</Text>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{`${account.id} · ${summarize(t, account)}`}</Text>
+          {account.email ? <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{account.email}</Text> : null}
         </View>
         <Pressable
           accessibilityRole="button" accessibilityLabel={t("list.more")} onPress={pressMenuButton}
@@ -351,7 +343,7 @@ function AccountRow({ theme, account, first, menuOpen, confirming, busy, onToggl
         >
           {confirming ? (
             <View style={{ padding: 8, gap: 8, width: 260 }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("delete.title", { id: account.id })}</Text>
+              <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{t("delete.title", { name: account.label })}</Text>
               <Hint theme={theme}>{t("delete.note")}</Hint>
               <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
                 <Button theme={theme} label={t("delete.cancel")} onPress={onCancelDelete} disabled={busy} />
@@ -399,19 +391,19 @@ export function AccountsSettings({ theme }: PluginSurfaceProps) {
     toast.show(warning ? `${message} ${warning}` : message, { variant: warning ? "warning" : "success" });
   }, [toast]);
 
-  const onSaved = useCallback((id: string, warning?: string) => {
+  const onSaved = useCallback((name: string, warning?: string) => {
     setEditing(null);
-    announce(t("notice.saved", { id }), warning);
+    announce(t("notice.saved", { name }), warning);
     void refresh();
   }, [announce, refresh, t]);
 
-  const onDelete = useCallback(async (suffix: string) => {
+  const onDelete = useCallback(async (suffix: string, name: string) => {
     setBusy(true);
     try {
       const result = await remove({ suffix });
       if (!mounted.current) return;
       setMenu(null);
-      if (result.ok) { announce(t("notice.deleted", { id: result.id })); await refresh(); }
+      if (result.ok) { announce(t("notice.deleted", { name })); await refresh(); }
       else toast.error(t(errorKey(result.code), result.params));
     } catch {
       if (mounted.current) toast.error(t("error.unknown"));
@@ -451,7 +443,7 @@ export function AccountsSettings({ theme }: PluginSurfaceProps) {
               onEdit={() => { setMenu(null); setEditing({ kind: "edit", suffix: account.suffix }); }}
               onAskDelete={() => setMenu({ suffix: account.suffix, confirming: true })}
               onCancelDelete={() => setMenu(null)}
-              onDelete={() => void onDelete(account.suffix)}
+              onDelete={() => void onDelete(account.suffix, account.label)}
             />
           ))}
           <Pressable
@@ -485,7 +477,7 @@ export function AccountsSettings({ theme }: PluginSurfaceProps) {
       {editing && (editing.kind === "new" || editingAccount) ? (
         <AccountDialog
           key={editing.kind === "new" ? "new" : editing.suffix} theme={theme} account={editingAccount}
-          accounts={data.accounts} keychainAvailable={data.keychainAvailable}
+          keychainAvailable={data.keychainAvailable}
           onClose={() => setEditing(null)} onSaved={onSaved}
         />
       ) : null}

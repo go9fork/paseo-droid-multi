@@ -64,9 +64,10 @@ Open **Settings → Plugins**, then the **Droid accounts** page of Droid Multi. 
 
 - The list shows one account per row. The `···` menu at the end of a row edits or deletes the account; clicking the row also edits it.
 - **Add account** and **Edit** open the same dialog.
-- The account ID is entered only when you create an account. It is joined to the prefix as `droid-multi-<id>`, uses lowercase letters, digits, and hyphens, must be unique, and cannot be changed afterwards.
+- Adding an account asks only for its API key. The plugin numbers the account itself (`droid-multi-1`, `droid-multi-2`, ...); numbers are never reused after a deletion, so old sessions cannot attach to a different account. The ID is shown at the top of the edit dialog and cannot be changed.
+- With the key, the plugin asks Factory which email it belongs to (an internal endpoint, so it can stop working). The email is shown under the account name and saved as an `email` field next to `label`; it is only a display hint. The display name defaults to the part of the email before the `@`, falling back to `Droid <number>`, and can be changed when editing. If the lookup fails, the account is still saved without an email.
 - The API key source is chosen by method: Keychain item, environment variable, file, or plain text. You never type the `keychain:` or `env:` prefix; the chosen method adds it.
-  - **Keychain item** only references an item you already created in the macOS Keychain. The plugin does not create, read, or modify Keychain items. The option appears only on macOS.
+  - **Keychain item** only references an item you already created in the macOS Keychain. The plugin never creates or modifies Keychain items; it reads the item only to use the key, the same way a session does. The option appears only on macOS.
   - `cmd:` lets the daemon run a command, so the settings page does not offer it. Write it in `config.json` if you need it; an existing `cmd:` account still shows its source and can be kept unchanged.
 - Every field is validated as you type, and the daemon validates the request again.
 - The page edits `config.json` through the daemon's configuration API. After saving, reload only this plugin (`paseo plugin reload droid-multi`); `paseo reload` is not needed.
