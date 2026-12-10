@@ -152,7 +152,7 @@ The conversation context meter uses native context statistics for estimated occu
 
 Prompts, attachments, tool results, and MCP data go to the Factory service through the Droid daemon under your existing Droid, Factory, and MCP settings. Local session storage does not mean all data stays on the host.
 
-Quota requests send the account's API key as a bearer token to `/api/billing/limits` on Factory's official `api.factory.ai` host. Keys are never included in repository files, usage reports, or account fields.
+Quota requests send the account's API key as a bearer token to `/api/billing/limits` on Factory's official `api.factory.ai` host. When an account is added or edited, the same key is sent the same way to `/api/internal/prem/me` (an internal endpoint, so it can stop working) to look up the account's email. Keys are never included in repository files, usage reports, or account fields.
 
 The plugin makes no other network requests. It runs no software installation of its own; its build step installs the packages pinned in `package-lock.json`.
 

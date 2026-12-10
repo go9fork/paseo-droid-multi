@@ -31,7 +31,7 @@ Slash commands, including `/compact`, `/context`, and `/limits`, are available f
 
 ## Data and permissions
 
-Prompts, attachments, tool output, and MCP data go to Factory's service through the Droid daemon under your existing Droid, Factory, and MCP settings. The plugin's own network requests are limited to the read-only quota call, which sends the account's API key to `/api/billing/limits` on Factory's official `api.factory.ai` host. Keys never appear in configuration, logs, or usage reports.
+Prompts, attachments, tool output, and MCP data go to Factory's service through the Droid daemon under your existing Droid, Factory, and MCP settings. The plugin's own network requests are two read-only calls to Factory's official `api.factory.ai` host, each sending the account's API key as a bearer token: `/api/billing/limits` for quota (also used to hide Standard models once that pool is used up) and `/api/internal/prem/me` to look up the email the key belongs to, shown in the account list. Keys never appear in configuration, logs, or usage reports.
 
 Timeline rows and task state are stored on the daemon under `$PASEO_HOME/plugin-state/<provider-id>/v2/`. Droid keeps the native conversation context. Local storage does not mean all data stays on the host.
 

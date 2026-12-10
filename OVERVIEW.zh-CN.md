@@ -31,7 +31,7 @@ Droid 有 Standard 和 Core 两个额度池。作为交互上的便利：账号�
 
 ## 数据与权限
 
-提示词、附件、工具输出和 MCP 数据会通过 Droid daemon 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。插件自身的网络请求只有只读的额度调用：把该账号的 API Key 发送到 Factory 官方 `api.factory.ai` 主机上的 `/api/billing/limits`。key 不会出现在配置、日志或用量报告里。
+提示词、附件、工具输出和 MCP 数据会通过 Droid daemon 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。插件自身的网络请求只有两个发往 Factory 官方 `api.factory.ai` 主机的只读调用，都把该账号的 API Key 作为 bearer token 发送：`/api/billing/limits` 读取额度（Standard 额度池用尽时也据此隐藏 Standard 模型），`/api/internal/prem/me` 查询该 key 所属的邮箱，显示在账号列表里。key 不会出现在配置、日志或用量报告里。
 
 时间线行和任务状态保存在守护进程的 `$PASEO_HOME/plugin-state/<provider-id>/v2/` 下，原生对话上下文由 Droid 保存。本地存储并不意味着所有数据都留在本机。
 

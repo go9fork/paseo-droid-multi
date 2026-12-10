@@ -152,7 +152,7 @@ Paseo Usage 里的 **Factory** 卡片显示 Standard 和 Core 额度窗口、已
 
 提示词、附件、工具结果和 MCP 数据会通过 Droid daemon 发送到 Factory 服务，遵循你现有的 Droid、Factory 和 MCP 设置。会话本地存储并不意味着所有数据都留在本机。
 
-额度请求只会把该账号的 API Key 作为 bearer token 发送到 Factory 官方 `api.factory.ai` 主机上的 `/api/billing/limits`。key 不会出现在仓库文件、用量报告或账号字段里。
+额度请求只会把该账号的 API Key 作为 bearer token 发送到 Factory 官方 `api.factory.ai` 主机上的 `/api/billing/limits`。添加或编辑账号时，同一个 key 会以同样的方式发送到 `/api/internal/prem/me`（内部接口，可能失效）来查询账号邮箱。key 不会出现在仓库文件、用量报告或账号字段里。
 
 插件不发起其他网络请求，也不自行安装软件；它的构建步骤只安装 `package-lock.json` 里锁定的包。
 
