@@ -55,9 +55,11 @@ function FieldBlock({ theme, label, hint, error, children }: {
 interface InputProps {
   theme: Theme; value: string; onChangeText(text: string): void; onBlur(): void;
   placeholder?: string; secure?: boolean; disabled?: boolean; invalid?: boolean; prefix?: string;
+  /** Called on Enter. */
+  onSubmit?(): void;
 }
 
-function Input({ theme, value, onChangeText, onBlur, placeholder, secure, disabled, invalid, prefix }: InputProps) {
+function Input({ theme, value, onChangeText, onBlur, placeholder, secure, disabled, invalid, prefix, onSubmit }: InputProps) {
   const [focused, setFocused] = useState(false);
   return (
     <View
@@ -69,7 +71,7 @@ function Input({ theme, value, onChangeText, onBlur, placeholder, secure, disabl
     >
       {prefix ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{prefix}</Text> : null}
       <TextInput
-        value={value} onChangeText={onChangeText} placeholder={placeholder}
+        value={value} onChangeText={onChangeText} placeholder={placeholder} onSubmitEditing={onSubmit} returnKeyType="done"
         onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur(); }}
         placeholderTextColor={theme.colors.foregroundMuted} secureTextEntry={secure} editable={!disabled}
         autoCapitalize="none" autoCorrect={false} spellCheck={false}
@@ -225,7 +227,7 @@ function AccountDialog({ theme, account, keychainAvailable, onClose, onSaved }: 
               <FieldBlock theme={theme} label={t("form.label")} error={errorFor("label")}>
                 <Input
                   theme={theme} value={draft.label} placeholder={t("form.labelPlaceholder")} disabled={busy} invalid={!!errorFor("label")}
-                  onChangeText={(label) => change({ label }, "label")} onBlur={touch("label")}
+                  onChangeText={(label) => change({ label }, "label")} onBlur={touch("label")} onSubmit={() => void submit()}
                 />
               </FieldBlock>
             </>
@@ -242,7 +244,7 @@ function AccountDialog({ theme, account, keychainAvailable, onClose, onSaved }: 
                 <FieldBlock theme={theme} label={t("form.service")} error={errorFor("service")}>
                   <Input
                     theme={theme} value={draft.service} placeholder={t("form.servicePlaceholder")} disabled={busy} invalid={!!errorFor("service")}
-                    onChangeText={(service) => change({ service }, "service")} onBlur={touch("service")}
+                    onChangeText={(service) => change({ service }, "service")} onBlur={touch("service")} onSubmit={() => void submit()}
                   />
                 </FieldBlock>
               ) : null}
@@ -251,7 +253,7 @@ function AccountDialog({ theme, account, keychainAvailable, onClose, onSaved }: 
                   <Input
                     theme={theme} value={draft.value} secure={secret} disabled={busy} invalid={!!errorFor("value")}
                     placeholder={draft.mode in valuePlaceholder ? t(valuePlaceholder[draft.mode as keyof typeof valuePlaceholder]) : undefined}
-                    onChangeText={(value) => change({ value }, "value")} onBlur={touch("value")}
+                    onChangeText={(value) => change({ value }, "value")} onBlur={touch("value")} onSubmit={() => void submit()}
                   />
                 </FieldBlock>
               ) : null}
