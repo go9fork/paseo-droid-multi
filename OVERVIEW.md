@@ -14,6 +14,8 @@ Accounts are managed on **Settings → Plugins → Droid Multi → Droid account
 
 Every account needs its own key, and all accounts are equal: there is no built-in default account. Quota is read per account with that account's key.
 
+Droid has two usage pools, Standard and Core. When an account's Standard pool is used up and it cannot spend extra usage, the model picker stops offering Standard models and keeps the Core ones, so a chosen model never fails for lack of quota. The pool is read when the model list is loaded, not live, and a model's pool comes from a built-in list (`server/pools.ts`) that needs updating when Droid adds Core models. Paseo has no group headers or greyed-out rows, so models are kept together by vendor and carry the vendor name as their description.
+
 Slash commands, including `/compact`, `/context`, and `/limits`, are available for every account.
 
 ## Capabilities

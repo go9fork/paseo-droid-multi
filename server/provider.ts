@@ -30,6 +30,7 @@ import { DaemonPool, FileDaemonRecordStore, type DaemonHandle, type DaemonSpec }
 import { DroidTimeline } from "./timeline";
 import { Permissions } from "./permissions";
 import { modeSettings, presentCatalog, configState, reasoning } from "./catalog";
+import { fetchStandardUsage, type StandardUsage, type StandardUsageRequest } from "./pools";
 import { preparePrompt, type PreparedPrompt } from "./attachments";
 import { updateSessionSettings, DroidSettingsTimeoutError } from "./settings";
 import { TimelinePersistence } from "./persistence";
@@ -63,6 +64,8 @@ export interface DroidDependencies {
   version?: (launch: ProviderLaunch) => Promise<string | undefined>;
   /** 把 FACTORY_API_KEY 里的 keychain:/env:/file:/cmd: 引用解析成真实 key。 */
   resolveEnv?: typeof resolveApiKeyEnv;
+  /** Whether the account's Standard pool is usable; undefined greys nothing out. */
+  standardUsage?: (request: StandardUsageRequest) => Promise<StandardUsage | undefined>;
   limits?: (env: Readonly<Record<string, string>>, source: undefined, account: DroidAccount) => Promise<string>;
   commandTimeoutMs?: number;
   compactionTimeoutMs?: number;
@@ -429,10 +432,17 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     let pending = catalogs.get(key);
     if (!pending) {
       pending = (async () => {
-        const handle = await daemon(env);
+        const spec = await daemonSpec(env);
+        const handle = await pool.acquire(spec);
         if (closed) throw new Error("Droid connection is closed");
-        try { return presentCatalog(await withDeadline(() => handle.droid.models.list(), deps.openTimeoutMs ?? 30_000, "Droid model discovery timed out. Check the API key and connection.")); }
-        catch (error) { noteFailure(handle, error); throw error; }
+        try {
+          const timeout = deps.openTimeoutMs ?? 30_000;
+          const [models, standard] = await Promise.all([
+            withDeadline(() => handle.droid.models.list(), timeout, "Droid model discovery timed out. Check the API key and connection."),
+            (deps.standardUsage ?? fetchStandardUsage)({ apiKey: spec.apiKey, env: spec.env }).catch(() => undefined),
+          ]);
+          return presentCatalog(models, standard);
+        } catch (error) { noteFailure(handle, error); throw error; }
       })();
       catalogs.set(key, pending);
       const current = pending;

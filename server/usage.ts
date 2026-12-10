@@ -4,7 +4,8 @@ import { readConfigApiKey, usageSourceId, type DroidAccount } from "./accounts";
 import { parseFactoryQuota } from "./quota";
 import { resolveSecret } from "./secrets";
 
-const GLOBAL_ORIGIN = "https://api.factory.ai";
+export const GLOBAL_ORIGIN = "https://api.factory.ai";
+export const CLIENT_HEADERS = { "X-Factory-Client": "cli", "X-Client-Version": "0.244.0" } as const;
 const EU_ORIGIN = "https://api.eu.factory.ai";
 const apiKeyRefSchema = z.strictObject({ kind: z.literal("config"), provider: z.string().min(1) });
 // The locator only says where to find the key, never the key itself.
@@ -49,7 +50,7 @@ export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies
   };
 
   async function requestQuota(auth: Record<string, string>, origin: string): Promise<UsageReport> {
-    const headers = { ...auth, "X-Factory-Client": "cli", "X-Client-Version": "0.244.0" };
+    const headers = { ...auth, ...CLIENT_HEADERS };
     try {
       const response = await deps.fetch(`${origin}/api/billing/limits`, {
         method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(10000),
@@ -63,7 +64,7 @@ export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies
   }
 }
 
-function customBackend(env: Readonly<Record<string, string | undefined>>): boolean {
+export function customBackend(env: Readonly<Record<string, string | undefined>>): boolean {
   return !!((env.FACTORY_API_BASE_URL && env.FACTORY_API_BASE_URL.replace(/\/$/, "") !== GLOBAL_ORIGIN) ||
     (env.FACTORY_API_BASE_URL_EU && env.FACTORY_API_BASE_URL_EU.replace(/\/$/, "") !== EU_ORIGIN));
 }

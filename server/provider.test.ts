@@ -37,6 +37,7 @@ import { DaemonPool, type DaemonRecord, type DaemonRecordStore } from "./daemon"
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { type NativeCommand, type ContextBreakdown } from "./commands";
 import type { Permissions } from "./permissions";
+import type { StandardUsage } from "./pools";
 
 type SteeringOptions = Pick<MessageOptions, "images" | "files">;
 const cwd = "/tmp/droid-provider-tests";
@@ -220,6 +221,7 @@ interface SetupOptions {
   snapshotStore?: SnapshotStore;
   afterSubscribe?: (native: FakeNative) => void;
   catalog?: (call: number, env: Readonly<Record<string, string>>, cwd?: string) => Promise<ModelInfo[]>;
+  standardUsage?: StandardUsage;
 }
 
 async function setup(script: Script = successful, gates: SetupOptions = {}) {
@@ -303,6 +305,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     snapshotStore,
     createPool: () => pool,
     version: async () => gates.version ?? "0.249.0",
+    standardUsage: async () => gates.standardUsage,
     limits: gates.limits,
     commandTimeoutMs: gates.commandTimeoutMs,
     compactionTimeoutMs: gates.compactionTimeoutMs,
@@ -729,6 +732,25 @@ test("overlapping picker/open discoveries share one request, but a completed pic
     await h.waitFor("catalog", (e) => e.requestId === "picker-later");
     assert.equal(h.catalogCalls(), 2);
   } finally { gate.resolve(); await h.cleanup(); }
+});
+
+test("a catalog request marks Standard models not selectable while the Standard pool is exhausted and keeps Core models selectable", async () => {
+  const models = async () => [catalogModel(1, "claude-opus-5"), catalogModel(0.5, "glm-5.3")];
+  const exhausted = await setup(successful, { catalog: models, standardUsage: { status: "unavailable", resetAt: "2026-12-12T00:00:00.000Z" } });
+  try {
+    await exhausted.connection.send({ type: "catalog", requestId: "gated", cwd });
+    const event = await exhausted.waitFor("catalog", (e) => e.requestId === "gated");
+    const byId = Object.fromEntries(event.catalog.models.map((model) => [model.id, model]));
+    assert.equal(byId["claude-opus-5"].isSelectable, false);
+    assert.match(byId["claude-opus-5"].description ?? "", /Standard usage limit reached/);
+    assert.equal(byId["glm-5.3"].isSelectable, undefined);
+  } finally { await exhausted.cleanup(); }
+  const fine = await setup(successful, { catalog: models, standardUsage: { status: "available" } });
+  try {
+    await fine.connection.send({ type: "catalog", requestId: "open", cwd });
+    const event = await fine.waitFor("catalog", (e) => e.requestId === "open");
+    assert(event.catalog.models.every((model) => model.isSelectable === undefined));
+  } finally { await fine.cleanup(); }
 });
 
 test("concurrent session catalogs use their own launch overlays and never share different account results", async () => {
