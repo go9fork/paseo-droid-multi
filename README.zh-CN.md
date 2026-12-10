@@ -21,8 +21,10 @@ Droid Multi 把 Factory Droid CLI 接入 Paseo，作为 agent provider 提供流
 从 GitHub 安装：
 
 ```sh
-paseo plugin add git:go9fork/paseo-droid-multi
+paseo plugin add git:go9fork/paseo-droid-multi --ref multi
 ```
+
+`multi` 是本 fork 的发布分支，也是默认分支；写明它可以避免依赖某个 Paseo 版本挑选 ref 的具体行为。
 
 然后创建 Agent，选择 **Droid Multi**。
 
