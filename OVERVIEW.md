@@ -1,23 +1,40 @@
 # Droid Multi
 
-Connect the local Factory Droid CLI to Paseo's agent selector, conversation timeline, and permission cards. Droid Multi uses Factory's official TypeScript SDK with a direct JSON-RPC transport and reuses your existing Droid CLI login.
+Connects the Factory Droid CLI to Paseo as an agent provider, and registers each of your Droid accounts as its own provider so several can run in parallel. It uses Factory's official TypeScript SDK over the CLI's JSON-RPC protocol and reuses the login of the installed CLI.
 
-本地维护版 0.3.1-local.1 使用 Factory SDK 0.11.0，要求 Paseo 0.11.4 或更新版本及已登录的 Droid CLI。在 macOS、Paseo 0.20.2、Droid 1.30.0 上验证了两条含 databricks 历史消息的既有会话加载。此本地维护版尚未验证其他平台；上游旧版验证记录保留在 VERIFICATION.md。
+## How it works
 
-Choose a model, reasoning effort, and Ask, Spec, or Auto mode. The plugin streams replies, thinking, and tool status, and presents tool approvals and AskUser questions in Paseo. MCP servers supplied by Paseo are passed to Droid.
+Paseo starts the plugin as a daemon subprocess. The plugin launches the Droid CLI through Paseo's process helpers and speaks the SDK's `stream-jsonrpc` protocol to it, so it does not need an API-key file of its own. Each account is a separate provider with its own state directory, model catalog, and quota source.
 
-With Droid 0.249.0 or later, type `/` in an idle session to choose `/compact`, `/context`, `/limits`, native custom commands, or enabled user-invocable skills. Custom Markdown and executable commands retain Droid CLI behavior. Context and quota commands are read-only; compaction summarizes native context and preserves the Paseo timeline. Model and permission settings remain available in Paseo's existing controls.
+## Setup
 
-Droid stores its native conversation context locally. Timeline rows and task state are saved on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/`; Paseo retains a short reference for reopening and replay. Existing inline snapshots remain readable. Back up this state directory with Paseo's agent records; older plugin versions cannot read the new references. Prompts, tool results, attachments, and MCP data are processed according to your existing Droid, Factory, and MCP settings; local session storage does not mean all data stays on the host. The plugin does not create an API-key file.
+Requires Node.js 22 or later, Paseo 0.13.0 or later, and the Factory Droid CLI installed and signed in. The CLI is not downloaded by the plugin.
 
-Active-turn steering delivers a new instruction at the next model-turn boundary while the current tool finishes. Images, PDFs, and UTF-8 text use native inputs; other attachments are passed as local file references. Each message supports up to 20 attachments and up to 16 MiB of native input.
+Accounts are managed on **Settings → Plugins → Droid Multi → Droid accounts**. Each account has a display name, a fixed `droid-multi-<id>` provider ID, and a choice of API key source: an existing macOS Keychain item, an environment variable, a file, or plain text in the configuration. The page never asks for a `keychain:` or `env:` prefix, never creates or reads Keychain items, and validates every field. The same settings can be written by hand in `config.json`; the README documents the key reference forms.
 
-A pending tool approval must be resolved before steering; the original turn and draft are preserved. Enable the host's Enable Paseo tools setting to create other agents, send follow-ups, and receive completion notifications. Droid Script approval cards show the full script and every call, with allow-once and cancel choices. The compatibility layer accepts the validated Droid 0.244.0, 0.245.0, and 0.249.0 protocols and needs revalidation after CLI or SDK upgrades.
+The default account uses the local Droid CLI login. Additional accounts need their own key. Quota is read per account with that account's key.
 
-The model selector displays Droid's live multiplier. The conversation context meter shows estimated usage and the model's context limit. Paseo Usage shows Factory Standard and Core quota and the Extra Usage balance. Quota reads the current CLI login through macOS Keychain, Windows Credential Manager, or Factory's encrypted file store without refreshing tokens or changing account settings. On Windows, a hidden PowerShell process reads only Factory's encryption-key entry; credentials are not enumerated or written.
+Slash commands, including `/compact`, `/context`, and `/limits`, need Droid 0.249.0 or later. macOS Keychain, Windows Credential Manager, and Factory's encrypted file store are supported for reading the CLI login; Linux keyring is not implemented.
 
-Quota requests send the existing access token and applicable organization header to `/api/billing/limits` on Factory's official `api.factory.ai` or `api.eu.factory.ai` host. Refresh tokens are not sent, and Usage reports and account inputs contain no credentials. This native internal endpoint needs revalidation after CLI or service changes.
+## Capabilities
 
-The model list and multipliers refresh before each native session is created or reopened. Overlapping identical requests share one query, and completed results are not permanently cached. Startup waits for discovery and reports failures for retry. The pre-creation draft picker remains subject to Paseo's host cache; the ready session receives the latest choices.
+- Streaming text and thinking, with shell, read, edit, and write tool rows.
+- Paseo permission cards and AskUser questions, including exact MCP tool preapproval.
+- Model, reasoning effort, and Ask, Spec, or Auto mode, with Paseo's MCP servers passed to Droid.
+- Live model multipliers, a conversation context meter, and per-account Factory quota in Paseo Usage.
+- Slash commands, native custom commands, and user-invocable skills.
+- Steering during a turn, including images and documents, with up to 20 attachments per message.
+- Timeline persistence with resume, close, and compaction.
+- Multiple Droid accounts, each an independent provider.
 
-Importing other existing Droid conversations and Mission mode are not implemented. Advanced SDK plan actions are limited to the choices this plugin handles. Auto high uses Droid's corresponding autonomy level directly; the default Ask mode waits for approval.
+## Data and permissions
+
+Prompts, attachments, tool output, and MCP data go to Factory's service through the Droid CLI under your existing Droid, Factory, and MCP settings. The plugin's own network requests are limited to the read-only quota call, which sends the existing access token and organization header to `/api/billing/limits` on Factory's official `api.factory.ai` or `api.eu.factory.ai` host. Refresh tokens are not sent, and credentials never appear in configuration, logs, or usage reports.
+
+Timeline rows and task state are stored on the daemon under `$PASEO_HOME/plugin-state/droid-multi/v2/`. Droid keeps the native conversation context. Local storage does not mean all data stays on the host.
+
+The plugin runs unsandboxed in the Paseo daemon, like any plugin, and can read local files and start processes to launch the CLI. It installs nothing at runtime; its declared build step restores the packages pinned in the lockfile.
+
+## Limitations
+
+Importing existing Droid conversations, Mission/child sessions, and fork or rewind are not implemented. Retracting an assistant message clears the plugin's saved text but cannot remove text Paseo has already rendered. Attachment thumbnails are not reconstructed after a reload. Advanced SDK plan actions are limited to the choices the plugin handles.
