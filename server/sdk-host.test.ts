@@ -38,6 +38,9 @@ test("按 Paseo 宿主方式编译并间接 eval 插件包时，SDK 依赖初始
     const report = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { failures: string[]; registered: number };
     assert.deepEqual(report.failures, []);
     assert.equal(report.registered, 2);
+    assert.deepEqual((report as unknown as { handlers: string[] }).handlers, [
+      "droid-multi.accounts.list", "droid-multi.accounts.save", "droid-multi.accounts.remove",
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -65,6 +68,23 @@ test("宿主编译并校验后，按 config.json 中的账号注册多个 provid
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("客户端入口只依赖宿主提供的模块，且没有 Node 内置模块", async () => {
+  // 与 Paseo 文档的 Client runtime 模块表一致。
+  const hostModules = [
+    "@getpaseo/plugin", "@getpaseo/plugin/client", "@getpaseo/plugin/client/ui", "@tanstack/react-query",
+    "react", "react/jsx-runtime", "react-native", "zod",
+  ];
+  const result = await build({
+    absWorkingDir: root, entryPoints: [path.join(root, "index.client.tsx")], bundle: true, format: "cjs", platform: "neutral",
+    jsx: "automatic", external: hostModules, write: false, logLevel: "silent",
+  });
+  const code = result.outputFiles[0].text;
+  const required = [...code.matchAll(/require\("([^"]+)"\)/g)].map((match) => match[1]);
+  assert.ok(required.length > 0);
+  assert.deepEqual(required.filter((name) => !hostModules.includes(name)), []);
+  assert.equal(/droid-sdk|node:|child_process/.test(code), false);
 });
 
 test("Paseo 外置 Zod 4 时仍能加载 SDK 的 Zod 3 schema", async () => {

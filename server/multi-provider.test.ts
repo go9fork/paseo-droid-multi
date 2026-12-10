@@ -16,6 +16,7 @@ import { SecretReferenceError } from "./secrets";
 function hostLikeContext() {
   const providers = new Map<string, ProviderRegistration>();
   const usageSources = new Map<string, UsageSourceRegistration>();
+  const handlers: string[] = [];
   const server = {
     registerProvider(provider: ProviderRegistration) {
       const id = provider.id.trim();
@@ -30,8 +31,12 @@ function hostLikeContext() {
       if (usageSources.has(id)) throw new Error(`Duplicate usage source: ${id}`);
       usageSources.set(id, source);
     },
+    handle(contract: { name: string }, handler: unknown) {
+      if (!/^[a-z][a-z0-9._-]*$/.test(contract.name) || typeof handler !== "function") throw new Error(`Invalid plugin RPC: ${contract.name}`);
+      handlers.push(contract.name);
+    },
   } as unknown as PluginServerContext;
-  return { server, providers, usageSources };
+  return { server, providers, usageSources, handlers };
 }
 
 async function withPaseoHome<T>(config: unknown | undefined, run: () => Promise<T> | T): Promise<T> {

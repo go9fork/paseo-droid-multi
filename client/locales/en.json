@@ -1,0 +1,91 @@
+{
+  "screen": {
+    "title": "Droid accounts"
+  },
+  "list": {
+    "intro": "Each account is a separate provider, so several can run in parallel.",
+    "loading": "Loading accounts…",
+    "loadFailed": "Couldn't load accounts",
+    "retry": "Retry",
+    "add": "Add account",
+    "addHint": "Use another Factory API key",
+    "more": "More actions",
+    "edit": "Edit",
+    "delete": "Delete",
+    "closeMenu": "Close menu"
+  },
+  "source": {
+    "label": "API key source",
+    "option": {
+      "keep": "Keep current",
+      "keychainRef": "Keychain item",
+      "env": "Environment variable",
+      "file": "File",
+      "inline": "Plain text"
+    },
+    "hint": {
+      "keep": "Leave the current key source unchanged.",
+      "keychainRef": "Use an item already in Keychain. It is never read or changed.",
+      "env": "Read the key from an environment variable of the Paseo daemon.",
+      "file": "Read the key from a file.",
+      "inline": "Stored as plain text in config.json. Not recommended."
+    },
+    "summary": {
+      "local": "Local Droid login",
+      "none": "No API key",
+      "keychain": "Keychain · {{- detail}}",
+      "env": "Environment variable · {{- detail}}",
+      "file": "File · {{- detail}}",
+      "cmd": "Command · {{- detail}}",
+      "inline": "Plain text in config"
+    }
+  },
+  "form": {
+    "addTitle": "Add account",
+    "editTitle": "Edit account",
+    "suffix": "Account ID",
+    "suffixHint": "Lowercase letters, digits and hyphens. Can't be changed after creation.",
+    "providerId": "Provider ID: {{- id}}",
+    "label": "Display name",
+    "labelPlaceholder": "e.g. Work",
+    "service": "Keychain item name",
+    "servicePlaceholder": "factory-account-b",
+    "apiKey": "API key",
+    "envName": "Variable name",
+    "envPlaceholder": "FACTORY_API_KEY_B",
+    "filePath": "File path",
+    "filePlaceholder": "~/.factory/key-b",
+    "defaultNote": "The default account uses this machine's Droid login. Only the display name can change.",
+    "save": "Save",
+    "saving": "Saving…",
+    "cancel": "Cancel"
+  },
+  "delete": {
+    "title": "Delete {{- id}}?",
+    "note": "Only the config entry is removed. Keychain items are kept.",
+    "confirm": "Delete",
+    "cancel": "Cancel"
+  },
+  "notice": {
+    "saved": "Saved {{- id}}.",
+    "deleted": "Deleted {{- id}}.",
+    "reload": "Reload the droid-multi plugin to apply: Settings → Plugins, or run paseo plugin reload droid-multi."
+  },
+  "warning": {
+    "keychainMissing": "Keychain item “{{- name}}” wasn't found. Make sure it exists before using this account."
+  },
+  "error": {
+    "required": "Required",
+    "hasSpace": "No spaces allowed",
+    "suffixFormat": "Use lowercase letters, digits and single hyphens",
+    "tooLong": "At most {{max}} characters",
+    "duplicate": "Already in use",
+    "control": "Contains invalid characters",
+    "envName": "Letters, digits and underscores; can't start with a digit",
+    "filePath": "Use an absolute path or one starting with ~/",
+    "notFound": "Account not found",
+    "defaultLocked": "The default account can't be changed this way",
+    "keychainUnsupported": "Keychain is only available on macOS",
+    "unknown": "Something went wrong"
+  }
+}

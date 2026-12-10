@@ -60,6 +60,7 @@ const setup = factory(runtimeRequire).default;
 if (typeof setup !== "function") throw new Error("Plugin server bundle must default export a function");
 const providers = new Map();
 const usageSources = new Map();
+const handlers = [];
 // 校验规则与 Paseo 0.20.2 plugin-process.js 一致。
 const check = (kind, map, item) => {
   const id = item.id.trim();
@@ -70,12 +71,16 @@ const check = (kind, map, item) => {
 const dispose = setup({
   registerProvider: (p) => check("plugin provider ID", providers, p),
   registerUsageSource: (s) => check("usage source", usageSources, s),
+  handle: (contract, handler) => {
+    if (!/^[a-z][a-z0-9._-]*$/.test(contract?.name ?? "") || typeof handler !== "function") throw new Error("Invalid plugin RPC: " + contract?.name);
+    handlers.push(contract.name);
+  },
 });
 if (typeof dispose !== "function") throw new Error("Plugin contribution must return a cleanup function");
 await new Promise((resolve) => setTimeout(resolve, 1500));
 dispose();
 console.log(JSON.stringify({
   failures, registered: providers.size + usageSources.size,
-  providers: [...providers.keys()], usageSources: [...usageSources.keys()],
+  providers: [...providers.keys()], usageSources: [...usageSources.keys()], handlers,
 }));
 `;

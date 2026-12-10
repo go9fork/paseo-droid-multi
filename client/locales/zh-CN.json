@@ -1,0 +1,91 @@
+{
+  "screen": {
+    "title": "Droid 账号"
+  },
+  "list": {
+    "intro": "每个账号是一个独立的 provider，可以并行使用。",
+    "loading": "正在读取账号…",
+    "loadFailed": "无法读取账号",
+    "retry": "重试",
+    "add": "添加账号",
+    "addHint": "使用另一个 Factory API Key",
+    "more": "更多操作",
+    "edit": "编辑",
+    "delete": "删除",
+    "closeMenu": "关闭菜单"
+  },
+  "source": {
+    "label": "API Key 来源",
+    "option": {
+      "keep": "保持不变",
+      "keychainRef": "钥匙串条目",
+      "env": "环境变量",
+      "file": "文件",
+      "inline": "明文"
+    },
+    "hint": {
+      "keep": "不修改当前的 Key 来源。",
+      "keychainRef": "使用钥匙串里已有的条目，不会读取或修改它。",
+      "env": "从 Paseo 守护进程的环境变量读取 Key。",
+      "file": "从文件读取 Key。",
+      "inline": "以明文保存在 config.json 里，不推荐。"
+    },
+    "summary": {
+      "local": "本机 Droid 登录",
+      "none": "未配置 API Key",
+      "keychain": "钥匙串 · {{- detail}}",
+      "env": "环境变量 · {{- detail}}",
+      "file": "文件 · {{- detail}}",
+      "cmd": "命令 · {{- detail}}",
+      "inline": "配置文件明文"
+    }
+  },
+  "form": {
+    "addTitle": "添加账号",
+    "editTitle": "编辑账号",
+    "suffix": "账号标识",
+    "suffixHint": "小写字母、数字和连字符，创建后不能修改。",
+    "providerId": "Provider ID：{{- id}}",
+    "label": "显示名",
+    "labelPlaceholder": "例如 工作账号",
+    "service": "钥匙串条目名",
+    "servicePlaceholder": "factory-account-b",
+    "apiKey": "API Key",
+    "envName": "变量名",
+    "envPlaceholder": "FACTORY_API_KEY_B",
+    "filePath": "文件路径",
+    "filePlaceholder": "~/.factory/key-b",
+    "defaultNote": "默认账号使用本机的 Droid 登录，只能修改显示名。",
+    "save": "保存",
+    "saving": "保存中…",
+    "cancel": "取消"
+  },
+  "delete": {
+    "title": "删除 {{- id}}？",
+    "note": "只删除配置项，不会删除钥匙串里的条目。",
+    "confirm": "删除",
+    "cancel": "取消"
+  },
+  "notice": {
+    "saved": "已保存 {{- id}}。",
+    "deleted": "已删除 {{- id}}。",
+    "reload": "重载 droid-multi 插件后生效：设置 → 插件，或运行 paseo plugin reload droid-multi。"
+  },
+  "warning": {
+    "keychainMissing": "没有找到钥匙串条目“{{- name}}”，使用该账号前请确认它存在。"
+  },
+  "error": {
+    "required": "必填",
+    "hasSpace": "不能包含空格",
+    "suffixFormat": "只能用小写字母、数字和单个连字符",
+    "tooLong": "最多 {{max}} 个字符",
+    "duplicate": "已被占用",
+    "control": "包含无效字符",
+    "envName": "只能包含字母、数字和下划线，且不能以数字开头",
+    "filePath": "请填写绝对路径，或以 ~/ 开头",
+    "notFound": "找不到该账号",
+    "defaultLocked": "默认账号不能这样修改",
+    "keychainUnsupported": "钥匙串仅在 macOS 可用",
+    "unknown": "出错了"
+  }
+}

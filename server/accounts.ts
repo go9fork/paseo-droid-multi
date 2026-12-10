@@ -17,7 +17,7 @@ export interface DroidAccount {
 export const DEFAULT_ACCOUNT: DroidAccount = Object.freeze({ id: PROVIDER_ID, label: PROVIDER_LABEL });
 
 // 与宿主对可配置插件 provider ID 的限制一致：小写字母、数字和连字符。
-const ACCOUNT_ID = new RegExp(`^${PROVIDER_ID}-[a-z0-9]+(?:-[a-z0-9]+)*$`);
+export const ACCOUNT_ID = new RegExp(`^${PROVIDER_ID}-[a-z0-9]+(?:-[a-z0-9]+)*$`);
 const QUOTA_ENV_KEYS = ["FACTORY_HOME_OVERRIDE", "FACTORY_ENV", "FACTORY_DISABLE_KEYRING", "FACTORY_API_BASE_URL", "FACTORY_API_BASE_URL_EU"] as const;
 
 export function paseoHome(env: Readonly<Record<string, string | undefined>> = process.env): string {
