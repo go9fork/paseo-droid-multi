@@ -31,8 +31,7 @@
       "inline": "Stored as plain text in config.json. Not recommended."
     },
     "summary": {
-      "local": "Local Droid login",
-      "none": "No API key",
+      "none": "No API key set",
       "keychain": "Keychain · {{- detail}}",
       "env": "Environment variable · {{- detail}}",
       "file": "File · {{- detail}}",
@@ -55,7 +54,6 @@
     "envPlaceholder": "FACTORY_API_KEY_B",
     "filePath": "File path",
     "filePlaceholder": "~/.factory/key-b",
-    "defaultNote": "The default account uses this machine's Droid login. Only the display name can change.",
     "save": "Save",
     "saving": "Saving…",
     "cancel": "Cancel"
@@ -84,7 +82,7 @@
     "envName": "Letters, digits and underscores; can't start with a digit",
     "filePath": "Use an absolute path or one starting with ~/",
     "notFound": "Account not found",
-    "defaultLocked": "The default account can't be changed this way",
+    "defaultLocked": "The default account can't be created or deleted",
     "keychainUnsupported": "Keychain is only available on macOS",
     "unknown": "Something went wrong"
   }

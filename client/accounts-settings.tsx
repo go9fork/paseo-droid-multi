@@ -25,7 +25,6 @@ function errorText(t: Translate, error: FieldError): string {
 }
 
 function summarize(t: Translate, account: AccountSummary): string {
-  if (account.isDefault) return t("source.summary.local");
   if (account.keySource === "none" || account.keySource === "inline") return t(`source.summary.${account.keySource}`);
   return t(`source.summary.${account.keySource}`, { detail: account.keyDetail ?? "" });
 }
@@ -129,7 +128,7 @@ function OptionChips<Value extends string>({ theme, value, options, onChange, di
 
 interface Draft { suffix: string; label: string; mode: KeyMode; service: string; value: string }
 
-function check(draft: Draft, isNew: boolean, isDefault: boolean, taken: readonly string[]): Errors {
+function check(draft: Draft, isNew: boolean, taken: readonly string[]): Errors {
   const errors: Errors = {};
   if (isNew) {
     const error = validateSuffix(draft.suffix, taken);
@@ -137,7 +136,6 @@ function check(draft: Draft, isNew: boolean, isDefault: boolean, taken: readonly
   }
   const label = validateLabel(draft.label);
   if (label) errors.label = label;
-  if (isDefault) return errors;
   if (draft.mode === "keychainRef") {
     const service = validateService(draft.service);
     if (service) errors.service = service;
@@ -160,7 +158,6 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
   const t = useT();
   const save = useRpc(saveAccount);
   const isNew = account === null;
-  const isDefault = account?.isDefault ?? false;
   const taken = useMemo(() => accounts.map((entry) => entry.suffix).filter(Boolean), [accounts]);
   const modes = useMemo(
     () => KEY_MODES.filter((mode) => (isNew ? mode !== "keep" : true) && (keychainAvailable || mode !== "keychainRef")),
@@ -180,7 +177,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
 
-  const errors = useMemo(() => check(draft, isNew, isDefault, taken), [draft, isNew, isDefault, taken]);
+  const errors = useMemo(() => check(draft, isNew, taken), [draft, isNew, taken]);
   const change = useCallback((patch: Partial<Draft>, field?: Field) => {
     setDraft((previous) => ({ ...previous, ...patch }));
     setServerError(null);
@@ -200,7 +197,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
     setBusy(true); setServerError(null);
     try {
       const result = await save({
-        suffix: draft.suffix, label: draft.label, create: isNew, keyMode: isDefault ? "keep" : draft.mode,
+        suffix: draft.suffix, label: draft.label, create: isNew, keyMode: draft.mode,
         service: draft.service, value: draft.value,
       });
       if (!mounted.current) return;
@@ -212,7 +209,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
     } catch {
       if (mounted.current) setServerError({ field: "general", error: { code: "unknown" } });
     } finally { if (mounted.current) setBusy(false); }
-  }, [errors, busy, save, draft, isNew, isDefault, onSaved, t]);
+  }, [errors, busy, save, draft, isNew, onSaved, t]);
 
   const keychainMode = draft.mode === "keychainRef";
   const needsValue = draft.mode !== "keep" && draft.mode !== "keychainRef";
@@ -241,10 +238,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
               onChangeText={(label) => change({ label }, "label")} onBlur={touch("label")}
             />
           </FieldBlock>
-          {isDefault ? (
-            <Hint theme={theme}>{t("form.defaultNote")}</Hint>
-          ) : (
-            <>
+          <>
               <FieldBlock theme={theme} label={t("source.label")} hint={t(`source.hint.${draft.mode}`)}>
                 <OptionChips
                   theme={theme} value={draft.mode} disabled={busy}
@@ -269,8 +263,7 @@ function AccountDialog({ theme, account, accounts, keychainAvailable, onClose, o
                   />
                 </FieldBlock>
               ) : null}
-            </>
-          )}
+          </>
           {general ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{general}</Text> : null}
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Button theme={theme} label={t("form.cancel")} onPress={onClose} disabled={busy} />

@@ -130,12 +130,14 @@ test("界面不再提供命令方式：保存接口拒绝 cmd，但手写的 cmd
   assert.deepEqual(patches, [{ providers: { "droid-multi-a": { label: "A2", env: { FACTORY_API_KEY: 'cmd:["op","read","x"]' } } } }]);
 });
 
-test("默认账号只改显示名，且不带 env，也不能新建或换来源", async () => {
+test("默认账号可以改显示名和 API key 来源，但不能新建", async () => {
   const { deps, patches } = fake({ "droid-multi": { command: ["wrapper"] } });
   assert.deepEqual(await saveAccount({ create: false, suffix: "", label: "Droid-默认", keyMode: "keep" }, deps), { ok: true, id: "droid-multi" });
   assert.deepEqual(patches, [{ providers: { "droid-multi": { command: ["wrapper"], label: "Droid-默认" } } }]);
+  const keyed = fake({ "droid-multi": { command: ["wrapper"] } });
+  assert.deepEqual(await saveAccount({ create: false, suffix: "", label: "x", keyMode: "inline", value: "fk" }, keyed.deps), { ok: true, id: "droid-multi" });
+  assert.deepEqual(keyed.patches, [{ providers: { "droid-multi": { command: ["wrapper"], label: "x", env: { FACTORY_API_KEY: "fk" } } } }]);
   const locked = { ok: false, field: "general", code: "defaultLocked" };
-  assert.deepEqual(await saveAccount({ create: false, suffix: "", label: "x", keyMode: "inline", value: "fk" }, fake().deps), locked);
   assert.deepEqual(await saveAccount({ create: true, suffix: "", label: "x", keyMode: "keep" }, fake().deps), locked);
 });
 

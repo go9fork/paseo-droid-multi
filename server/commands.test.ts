@@ -40,19 +40,6 @@ test("context and quota reports use native occupancy and explicitly report missi
   assert.match(quota, /Standard · 20% used · 80% remaining/);
 });
 
-test("limits stays scoped to the launch's Windows home and does not fall back to an unrelated account", async () => {
-  const source = { id: "test", label: "Test", input: {} as never,
-    async discover(scope: { kind: string; env?: Readonly<Record<string, string>> }) {
-      assert.equal(scope.kind, "session");
-      assert.equal(scope.env?.HOME, process.platform === "win32" ? "C:/isolated-user" : undefined);
-      assert.equal(scope.env?.FACTORY_API_KEY, "test-key");
-      return [];
-    },
-    async fetch(): Promise<never> { throw new Error("Must not fetch another account"); },
-  };
-  assert.match(await readSessionLimits({ USERPROFILE: "C:/isolated-user", FACTORY_API_KEY: "test-key" }, source), /unavailable/);
-});
-
 test("limits 以会话所属的 provider 作用域读取额度", async () => {
   const seen: string[] = [];
   const source = { id: "test", label: "Test", input: {} as never,

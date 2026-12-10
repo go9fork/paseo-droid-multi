@@ -31,7 +31,6 @@
       "inline": "以明文保存在 config.json 里，不推荐。"
     },
     "summary": {
-      "local": "本机 Droid 登录",
       "none": "未配置 API Key",
       "keychain": "钥匙串 · {{- detail}}",
       "env": "环境变量 · {{- detail}}",
@@ -55,7 +54,6 @@
     "envPlaceholder": "FACTORY_API_KEY_B",
     "filePath": "文件路径",
     "filePlaceholder": "~/.factory/key-b",
-    "defaultNote": "默认账号使用本机的 Droid 登录，只能修改显示名。",
     "save": "保存",
     "saving": "保存中…",
     "cancel": "取消"
@@ -84,7 +82,7 @@
     "envName": "只能包含字母、数字和下划线，且不能以数字开头",
     "filePath": "请填写绝对路径，或以 ~/ 开头",
     "notFound": "找不到该账号",
-    "defaultLocked": "默认账号不能这样修改",
+    "defaultLocked": "默认账号不能新建或删除",
     "keychainUnsupported": "钥匙串仅在 macOS 可用",
     "unknown": "出错了"
   }

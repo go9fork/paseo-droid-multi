@@ -97,8 +97,8 @@ test("createDroidProvider 按账号设置 ID 与标签，默认参数保持原�
 
 test("账号额度源只处理自己 provider 的会话，默认源不接管账号会话", async () => {
   const account = accountFor("droid-multi-a");
-  const source = createDroidUsageSource({ exists: async () => true, env: {} }, account);
-  const base = createDroidUsageSource({ exists: async () => true, env: {} });
+  const source = createDroidUsageSource({}, { ...account, apiKeySource: { kind: "config" } });
+  const base = createDroidUsageSource({}, { ...accountFor("droid-multi"), apiKeySource: { kind: "config" } });
   assert.equal(source.id, usageSourceId(account));
   const env = { HOME: "/isolated" };
   assert.deepEqual(await source.discover({ kind: "session", provider: "droid-multi", env }), []);

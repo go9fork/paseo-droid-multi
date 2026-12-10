@@ -57,8 +57,8 @@ export function formatLimits(report: UsageReport): string {
   if (report.status === "unavailable") {
     const problem = report.problem;
     return problem.kind === "no_quota" ? `Factory quota unavailable: ${problem.detail}`
-      : problem.kind === "expired" ? "Factory access token has expired. Open Droid to refresh it, then retry /limits."
-      : "Factory rejected this session's login. Sign in with Droid and retry /limits.";
+      : problem.kind === "expired" ? "Factory access token has expired. Check this account's API key, then retry /limits."
+      : "Factory rejected this account's API key. Check the key in the account settings, then retry /limits.";
   }
   return ["Factory account quota", ...report.windows.map((window) => [window.label,
     window.usedPct == null ? undefined : `${number(window.usedPct)}% used`,
@@ -72,10 +72,7 @@ export async function readSessionLimits(
 ): Promise<string> {
   const owner = typeof account === "string" ? accountFor(account) : account;
   const source = usage ?? createDroidUsageSource({}, owner);
-  // Windows CLI login uses USERPROFILE when HOME is absent. This is still the
-  // launch's explicit home, never a fallback to the plugin process's account.
-  const scopedEnv = process.platform === "win32" && !env.HOME && env.USERPROFILE ? { ...env, HOME: env.USERPROFILE } : env;
-  const accounts = await source.discover({ kind: "session", provider: owner.id, env: scopedEnv });
+  const accounts = await source.discover({ kind: "session", provider: owner.id, env });
   if (!accounts.length) return "Factory account quota is unavailable for this session's authentication or backend.";
   return formatLimits(await source.fetch(accounts[0].input));
 }

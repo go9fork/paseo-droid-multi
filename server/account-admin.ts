@@ -70,8 +70,8 @@ export async function saveAccount(input: SaveInput, deps: AdminDependencies): Pr
   const label = input.label.trim();
 
   if (!suffix) {
-    // 默认账号使用本机登录，只允许改显示名。
-    if (input.create || input.keyMode !== "keep") return fail("general", "defaultLocked");
+    // 默认账号可以改显示名和 API key，但不能新建。
+    if (input.create) return fail("general", "defaultLocked");
   } else {
     const suffixError = validateSuffix(suffix, input.create ? taken : []);
     if (suffixError) return fail("suffix", suffixError);
@@ -80,31 +80,29 @@ export async function saveAccount(input: SaveInput, deps: AdminDependencies): Pr
 
   const env: Record<string, unknown> = { ...(record(existing?.env) ?? {}) };
   let warning: { code: string; params?: Record<string, string> } | undefined;
-  if (suffix) {
-    const mode = input.keyMode;
-    if (mode === "keep") {
-      if (input.create) return fail("value", "required");
-    } else {
-      const service = input.service ?? "";
-      const value = input.value ?? "";
-      if (mode === "keychainRef") {
-        if (deps.platform !== "darwin") return fail("general", "keychainUnsupported");
-        const serviceError = validateService(service);
-        if (serviceError) return fail("service", serviceError);
-      }
-      const valueError = validateValue(mode, value);
-      if (valueError) return fail("value", valueError);
-
-      if (mode === "keychainRef") {
-        // 只引用：不读也不改该条目；暂时找不到仍然保存，只提示。
-        if (!(await deps.keychainExists(service).catch(() => true))) warning = { code: "keychainMissing", params: { name: service } };
-      }
-      env.FACTORY_API_KEY = mode === "inline" ? value.trim() : referenceFor(mode, service, value);
+  const mode = input.keyMode;
+  if (mode === "keep") {
+    if (input.create) return fail("value", "required");
+  } else {
+    const service = input.service ?? "";
+    const value = input.value ?? "";
+    if (mode === "keychainRef") {
+      if (deps.platform !== "darwin") return fail("general", "keychainUnsupported");
+      const serviceError = validateService(service);
+      if (serviceError) return fail("service", serviceError);
     }
+    const valueError = validateValue(mode, value);
+    if (valueError) return fail("value", valueError);
+
+    if (mode === "keychainRef") {
+      // 只引用：不读也不改该条目；暂时找不到仍然保存，只提示。
+      if (!(await deps.keychainExists(service).catch(() => true))) warning = { code: "keychainMissing", params: { name: service } };
+    }
+    env.FACTORY_API_KEY = mode === "inline" ? value.trim() : referenceFor(mode, service, value);
   }
   // 提交整条记录：宿主按 provider 合并还是整体替换都不会丢掉 command、enabled 等其他字段。
   const entry: JsonRecord = { ...(existing ?? {}), label };
-  if (suffix) entry.env = env;
+  if (Object.keys(env).length) entry.env = env;
   await deps.config.patch({ providers: { [id]: entry } });
   return { ok: true, id, ...(warning ? { warning } : {}) };
 }
