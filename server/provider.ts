@@ -93,8 +93,10 @@ export function createDroidProvider(deps: DroidDependencies = defaults, account:
         const { stdout } = await execCommand(launch.command, [...launch.args, "--version"], { env: launch.env, timeout: 5000, maxBuffer: 8192 });
         const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(stdout);
         if (!version) return { available: false, diagnostic: "Droid returned an unrecognized version." };
-        return Number(version[1]) >= 1
-          ? { available: true } : { available: false, diagnostic: `Update Droid: found ${version[0]}, need 1.0.0 or later.` };
+        // Context stats and tool listing need CLI 1.26.0.
+        const supported = Number(version[1]) > 1 || (Number(version[1]) === 1 && Number(version[2]) >= 26);
+        return supported
+          ? { available: true } : { available: false, diagnostic: `Update Droid: found ${version[0]}, need 1.26.0 or later.` };
       } catch {
         return { available: false, diagnostic: "Cannot launch Droid. Check the provider command." };
       }

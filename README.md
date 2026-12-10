@@ -14,7 +14,7 @@ Droid Multi connects the Factory Droid CLI to Paseo as an agent provider: stream
 
 - Node.js 22 or later.
 - Paseo 0.13.0 or later. The settings page uses the translations API added in 0.13.0.
-- The Factory Droid CLI 1.0.0 or later, installed. The plugin starts `droid daemon` through Factory's SDK and no longer reuses the CLI's own login.
+- The Factory Droid CLI 1.26.0 or later (tested with 1.30.0), installed. The plugin starts `droid daemon` through Factory's SDK and no longer reuses the CLI's own login.
 - A Factory API key for every account. All accounts are equal; there is no built-in default account.
 
 ## Installation

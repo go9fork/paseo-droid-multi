@@ -55,6 +55,9 @@ export function standardUsage(limits: unknown, now: number): StandardUsage {
   return { status: "extra-usage", resetAt: reset };
 }
 
+// A cold connection to the billing API can take over 5 seconds, and a timeout here silently disables the filter.
+const REQUEST_TIMEOUT_MS = 15_000;
+
 export interface StandardUsageRequest { apiKey: string; env: Readonly<Record<string, string>> }
 export interface PoolDependencies { fetch: typeof fetch; now: () => number }
 
@@ -65,7 +68,7 @@ export async function fetchStandardUsage(request: StandardUsageRequest, deps: Pa
   try {
     const response = await send(`${GLOBAL_ORIGIN}/api/billing/limits`, {
       method: "GET", headers: { Authorization: `Bearer ${request.apiKey}`, ...CLIENT_HEADERS },
-      redirect: "error", signal: AbortSignal.timeout(5000),
+      redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     return response.ok ? standardUsage(await response.json(), now()) : undefined;
   } catch { return undefined; }

@@ -8,7 +8,7 @@ Paseo starts the plugin as a daemon subprocess. The plugin uses the SDK's `start
 
 ## Setup
 
-Requires Node.js 22 or later, Paseo 0.13.0 or later, the Factory Droid CLI 1.0.0 or later installed, and a Factory API key for every account. The CLI is not downloaded by the plugin, and its own login is no longer reused.
+Requires Node.js 22 or later, Paseo 0.13.0 or later, the Factory Droid CLI 1.26.0 or later (tested with 1.30.0) installed, and a Factory API key for every account. The CLI is not downloaded by the plugin, and its own login is no longer reused.
 
 Accounts are managed on **Settings → Plugins → Droid Multi → Droid accounts**. Each account has a display name, a fixed `droid-multi-<id>` provider ID, and a choice of API key source: an existing macOS Keychain item, an environment variable, a file, or plain text in the configuration. The page never asks for a `keychain:` or `env:` prefix, never creates or reads Keychain items, and validates every field. The same settings can be written by hand in `config.json`; the README documents the key reference forms.
 
