@@ -36,6 +36,98 @@ function fixture() {
 }
 
 
+function scriptPermission(): RequestPermissionRequestParams {
+  return RequestPermissionRequestParamsSchema.parse({
+    toolUses: [{
+      toolUse: {
+        type: "tool_use", id: "native-script-1", name: "Script",
+        input: {
+          script: 'await tools.paseo.send_agent_prompt({agentId: inputs.agentId, prompt: "Follow up"});\nawait tools.Create({file_path: "/tmp/script-note.txt", content: "Complete note"});',
+          inputs: { agentId: "child-agent-42" },
+        },
+      },
+      confirmationType: Confirmation.Script,
+      details: {
+        type: Confirmation.Script, impactLevel: "high",
+        calls: [
+          {
+            toolName: "paseo___send_agent_prompt", line: 1, column: 7,
+            toolInput: { agentId: "child-agent-42", prompt: "Follow up" },
+            confirmation: { type: Confirmation.McpTool, toolName: "paseo___send_agent_prompt", serverName: "paseo", actualToolName: "send_agent_prompt", impactLevel: "high" },
+          },
+          {
+            toolName: "Create", line: 2, column: 7, alwaysAsk: true,
+            toolInput: { file_path: "/tmp/script-note.txt", content: "Complete note" },
+            confirmation: { type: Confirmation.Create, filePath: "/tmp/script-note.txt", fileName: "script-note.txt", content: "Complete note" },
+          },
+        ],
+      },
+    }],
+    options: [
+      { label: "Run script once", value: Outcome.ProceedOnce },
+      { label: "Run always", value: Outcome.ProceedAlways },
+      { label: "Cancel script", value: Outcome.Cancel },
+    ],
+  });
+}
+
+test("Script permissions show the whole script and every call, and only offer once or cancel", async () => {
+  const { permissions, request, events } = fixture();
+  const params = scriptPermission();
+  const result = permissions.permissionHandler(params);
+  const card = request();
+  assert.equal(permissions.hasPendingTools(), true);
+  assert.equal(card.kind, "tool");
+  assert.equal(card.title, "Review Droid script");
+  assert.deepEqual(card.actions?.map(({ id, label }) => ({ id, label })), [
+    { id: Outcome.ProceedOnce, label: "Run script once" },
+    { id: Outcome.Cancel, label: "Cancel script" },
+  ]);
+  assert.equal(card.detail?.type, "plain_text");
+  const visible = card.detail?.type === "plain_text" ? card.detail.text ?? "" : "";
+  assert.ok(visible.includes(String(params.toolUses[0].toolUse.input.script)), "Show the original script with its line breaks");
+  for (const expected of [
+    "Script impact level: high", "all 2 reported tool calls", "Call 1/2", "paseo___send_agent_prompt", "line 1, column 7",
+    '"agentId": "child-agent-42"', '"prompt": "Follow up"', '"serverName": "paseo"', '"actualToolName": "send_agent_prompt"',
+    "Call 2/2", "line 2, column 7", "/tmp/script-note.txt", "Complete note", "always requires approval",
+  ]) assert.ok(visible.includes(expected), `Missing Script approval detail: ${expected}`);
+  assert.throws(() => permissions.respond(card.id, { behavior: "allow" }), "A script is never approved by default");
+  assert.throws(() => permissions.respond(card.id, { behavior: "allow", selectedActionId: Outcome.ProceedAlways }));
+  assert.equal(events.filter((event) => event.type === "session.permission_resolved").length, 0);
+  permissions.respond(card.id, { behavior: "allow", selectedActionId: Outcome.ProceedOnce });
+  assert.equal(await result, Outcome.ProceedOnce);
+  assert.equal(permissions.hasPendingTools(), false);
+});
+
+test("Script approval ignores MCP preapproval of its calls and close cancels it", async () => {
+  const events: ProviderEvent[] = [];
+  const permissions = new Permissions("session", (event) => events.push(event), {
+    preapproved: [{ kind: "mcp", server: "paseo", tool: "send_agent_prompt" }],
+  });
+  const result = permissions.permissionHandler(scriptPermission());
+  assert.equal(events[0]?.type, "session.permission");
+  assert.equal(permissions.hasPendingTools(), true);
+  assert.equal(permissions.supersedeQuestions("Different task"), 0);
+  assert.equal(permissions.hasPendingTools(), true);
+  permissions.close();
+  assert.equal(await result, Outcome.Cancel);
+  assert.equal(events.filter((event) => event.type === "session.permission_resolved").length, 1);
+});
+
+test("a batch containing a Script reviews every action and still offers only once or cancel", async () => {
+  const { permissions, request } = fixture();
+  const params = scriptPermission();
+  const extra = permission([{ type: Confirmation.Execute, command: "echo", fullCommand: "echo extra-batch-action > /tmp/extra.txt" }]).toolUses[0];
+  const result = permissions.permissionHandler({ ...params, toolUses: [...params.toolUses, extra] });
+  const card = request();
+  const visible = card.detail?.type === "plain_text" ? card.detail.text ?? "" : "";
+  for (const expected of ["all 2 requested actions", "Action 1/2", "Call 1/2", "Call 2/2", "Action 2/2", "echo extra-batch-action > /tmp/extra.txt"])
+    assert.ok(visible.includes(expected), `Missing mixed Script action: ${expected}`);
+  assert.deepEqual(card.actions?.map(({ id }) => id), [Outcome.ProceedOnce, Outcome.Cancel]);
+  permissions.respond(card.id, { behavior: "deny" });
+  assert.equal(await result, Outcome.Cancel);
+});
+
 test("tool permissions preserve offered outcomes and reject forged approvals", async () => {
   const { permissions, events, request } = fixture();
   const result = permissions.permissionHandler(permission());

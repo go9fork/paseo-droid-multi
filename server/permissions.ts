@@ -62,8 +62,34 @@ function planText(details: ToolConfirmationDetails): string | undefined {
   return undefined;
 }
 
+const isScript = (details: ToolConfirmationDetails) => details.type === ToolConfirmationType.Script;
+
+/** A Script approval covers every call it makes, so the original source and each call are shown in full. */
+function scriptText(item: RequestPermissionRequestParams["toolUses"][number]): string {
+  const { details, toolUse } = item;
+  if (details.type !== ToolConfirmationType.Script) return "";
+  const source = ["script", "code", "source"].map((key) => toolUse.input[key]).find((value): value is string => typeof value === "string");
+  const lines = [
+    `Script impact level: ${details.impactLevel}`,
+    "Complete original Script input:",
+    source ?? JSON.stringify(toolUse.input, null, 2),
+    `The script requests all ${details.calls.length} reported tool calls:`,
+  ];
+  details.calls.forEach((call, index) => {
+    lines.push(
+      `Call ${index + 1}/${details.calls.length}: ${call.toolName} (line ${call.line}, column ${call.column})${call.alwaysAsk ? " - always requires approval" : ""}`,
+      "Tool input:", JSON.stringify(call.toolInput, null, 2),
+      "Confirmation:", JSON.stringify(call.confirmation, null, 2),
+    );
+  });
+  if (source !== undefined && Object.keys(toolUse.input).some((key) => key !== "script" && key !== "code" && key !== "source"))
+    lines.push("Script inputs:", JSON.stringify(toolUse.input, null, 2));
+  return lines.join("\n");
+}
+
 function actionText(item: RequestPermissionRequestParams["toolUses"][number]): string {
   const { details, toolUse } = item;
+  if (isScript(details)) return scriptText(item);
   const detail = detailFor(details);
   const lines: string[] = [];
   if (detail?.type === "shell") lines.push("Command:", detail.command);
@@ -130,10 +156,13 @@ export class Permissions {
     )) return ToolConfirmationOutcome.ProceedOnce;
 
     const plan = params.toolUses.some(({ details }) => isPlan(details));
+    const script = params.toolUses.some(({ details }) => isScript(details));
+    // A plan or script is approved for this request only, never as a standing rule.
+    const oneTime = plan || script;
     const supported = params.options.filter(({ value }) =>
       value === ToolConfirmationOutcome.ProceedOnce ||
       value === ToolConfirmationOutcome.Cancel ||
-      (!plan && value === ToolConfirmationOutcome.ProceedAlways),
+      (!oneTime && value === ToolConfirmationOutcome.ProceedAlways),
     );
     const actions: ProviderPermissionAction[] = supported.map(({ value, label }) => ({
       id: value,
@@ -152,8 +181,9 @@ export class Permissions {
       id: `droid-permission-${randomUUID()}`,
       name: batch ? `Droid action batch (${params.toolUses.length})` : first?.toolUse.name ?? "Droid permission",
       kind: plan ? "plan" : "tool",
-      title: plan ? "Review Droid plan" : batch ? `Droid needs permission for ${params.toolUses.length} actions` : "Droid needs permission",
+      title: plan ? "Review Droid plan" : script && !batch ? "Review Droid script" : batch ? `Droid needs permission for ${params.toolUses.length} actions` : "Droid needs permission",
       description: [
+        ...(script && canProceed ? ["Approve once to run the complete script and all actions shown below."] : []),
         ...(batch ? [`This approval applies to all ${params.toolUses.length} actions shown below.`] : []),
         ...(!canProceed ? ["Droid offered only approval modes this proof of concept does not support. Cancel and use the Droid CLI to continue with those modes."] : []),
       ].join("\n") || undefined,
@@ -167,12 +197,14 @@ export class Permissions {
         })),
         ...(reviewedPlan !== undefined ? { plan: reviewedPlan } : {}),
       })),
-      detail: batch ? { type: "plain_text", label: `${params.toolUses.length} requested actions`, text: combined } : first ? detailFor(first.details) : undefined,
+      detail: batch ? { type: "plain_text", label: `${params.toolUses.length} requested actions`, text: combined }
+        : first && isScript(first.details) ? { type: "plain_text", label: "Droid script", text: actionText(first) }
+        : first ? detailFor(first.details) : undefined,
       ...(reviewedPlan !== undefined ? { metadata: { planText: reviewedPlan, batchSize: params.toolUses.length } } : {}),
       actions,
     };
 
-    return this.waitForPermission(request, !plan && once ? ToolConfirmationOutcome.ProceedOnce : undefined);
+    return this.waitForPermission(request, !oneTime && once ? ToolConfirmationOutcome.ProceedOnce : undefined);
   };
 
   private waitForPermission(
