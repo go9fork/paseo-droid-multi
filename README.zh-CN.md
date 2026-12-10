@@ -15,7 +15,7 @@ Droid Multi 把 Factory Droid CLI 接入 Paseo，作为 agent provider 提供流
 - Node.js 22 或更新版本。
 - Paseo 0.13.0 或更新版本。设置页用到 0.13.0 新增的国际化接口。
 - 已安装 Factory Droid CLI 1.0.0 或更新版本。插件通过 Factory SDK 启动 `droid daemon`，不再复用 CLI 自己的登录。
-- 每个账号（包括默认账号）都需要一个 Factory API Key。
+- 每个账号都需要一个 Factory API Key。所有账号地位相同，没有内置默认账号。
 
 ## 安装
 
@@ -79,7 +79,7 @@ Paseo 的 `extends` 不能克隆插件 provider，所以插件在启动时读取
 {
   "agents": {
     "providers": {
-      "droid-multi": { "label": "Droid · 主账号", "env": { "FACTORY_API_KEY": "keychain:factory-account-a" } },
+      "droid-multi-a": { "label": "Droid · 账号 A", "env": { "FACTORY_API_KEY": "keychain:factory-account-a" } },
       "droid-multi-b": { "label": "Droid · 账号 B", "env": { "FACTORY_API_KEY": "keychain:factory-account-b" } }
     }
   }
@@ -97,8 +97,7 @@ Paseo 的 `extends` 不能克隆插件 provider，所以插件在启动时读取
 | `cmd:["op","read","op://vault/item/key"]` | 执行命令并取标准输出；字符串 JSON 数组，不经过 shell，10 秒超时 |
 
 - 只有 `FACTORY_API_KEY` 会被解析为引用，其他环境变量原样传给 Droid。引用解析失败时，provider 状态会显示原因（只含引用本身，不含输出），会话不会启动。
-- 默认账号的配置方式相同，也需要自己的 key。设置页可以给它改名、换 key 来源，但不能新建或删除。选择器和额度卡片都会使用它的名字。
-- 后缀只能用小写字母、数字和连字符，这是宿主对可配置插件 provider ID 的限制。`label` 可省略，默认是 `Droid Multi <后缀>`。原有的 `droid-multi` 始终存在。没有 `FACTORY_API_KEY` 的账号会提示“没有 API Key”，无法启动会话。
+- 后缀只能用小写字母、数字和连字符，这是宿主对可配置插件 provider ID 的限制。`label` 可省略，默认是 `Droid Multi <后缀>`。没有内置的默认账号：没有任何 `droid-multi-<后缀>` 条目时插件不注册 provider，单独的 `droid-multi` 条目会被忽略。没有 `FACTORY_API_KEY` 的账号会提示“没有 API Key”，无法启动会话。
 - 每个 provider 有独立的状态目录（`plugin-state/<provider-id>/v2/`）、额度源（`<provider-id>-quota`）和模型目录。会话只属于创建它的 provider。
 - **手改 `config.json` 后必须先 `paseo reload`，再 `paseo plugin reload droid-multi`。** 只重载插件会让新 provider 先出现，而宿主还没读到它的 `env`，可能短暂提示没有 API Key。
 - 账号清单在插件启动时读取；增删账号后要重载插件。

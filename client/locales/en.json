@@ -82,7 +82,6 @@
     "envName": "Letters, digits and underscores; can't start with a digit",
     "filePath": "Use an absolute path or one starting with ~/",
     "notFound": "Account not found",
-    "defaultLocked": "The default account can't be created or deleted",
     "keychainUnsupported": "Keychain is only available on macOS",
     "unknown": "Something went wrong"
   }

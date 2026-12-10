@@ -35,7 +35,7 @@ import { updateSessionSettings, DroidSettingsTimeoutError } from "./settings";
 import { TimelinePersistence } from "./persistence";
 import { droidErrorMessage } from "./errors";
 import { resolveApiKeyEnv } from "./secrets";
-import { DEFAULT_ACCOUNT, daemonRecordPath, snapshotDirectory, type DroidAccount } from "./accounts";
+import { daemonRecordPath, snapshotDirectory, type DroidAccount } from "./accounts";
 import { FileSnapshotStore, type SnapshotStore } from "./snapshot-store";
 import { observeSession, type NativeUpdate, type NativeCompletion } from "./session-events";
 import {
@@ -73,7 +73,7 @@ export interface DroidDependencies {
 const defaults: DroidDependencies = {};
 const COMPACTION_TIMEOUT_MS = 300_000;
 
-export function createDroidProvider(deps: DroidDependencies = defaults, account: DroidAccount = DEFAULT_ACCOUNT): ProviderRegistration {
+export function createDroidProvider(deps: DroidDependencies = defaults, account: DroidAccount): ProviderRegistration {
   return {
     id: account.id,
     label: account.label,

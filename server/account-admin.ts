@@ -34,7 +34,7 @@ function record(value: unknown): JsonRecord | undefined {
 const fail = (field: Field, error: FieldError | ErrorCode): Failure =>
   typeof error === "string" ? { ok: false, field, code: error } : { ok: false, field, code: error.code, ...(error.params ? { params: error.params } : {}) };
 
-export function providerId(suffix: string): string { return suffix ? `${PROVIDER_ID}-${suffix}` : PROVIDER_ID; }
+export function providerId(suffix: string): string { return `${PROVIDER_ID}-${suffix}`; }
 
 function describeKey(value: unknown): Pick<AccountSummary, "keySource" | "keyDetail"> {
   if (typeof value !== "string" || !value.trim()) return { keySource: "none" };
@@ -49,12 +49,11 @@ async function readProviders(deps: AdminDependencies): Promise<Record<string, un
 export async function listAccounts(deps: AdminDependencies): Promise<{ accounts: AccountSummary[]; keychainAvailable: boolean }> {
   const providers = await readProviders(deps);
   const accounts: AccountSummary[] = [];
-  for (const id of [PROVIDER_ID, ...Object.keys(providers).filter((key) => ACCOUNT_ID.test(key)).sort()]) {
+  for (const id of Object.keys(providers).filter((key) => ACCOUNT_ID.test(key)).sort()) {
     const entry = record(providers[id]) ?? {};
-    const suffix = id === PROVIDER_ID ? "" : id.slice(PROVIDER_ID.length + 1);
-    const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim()
-      : id === PROVIDER_ID ? "Droid" : `Droid ${suffix}`;
-    accounts.push({ id, suffix, label, isDefault: id === PROVIDER_ID, ...describeKey(record(entry.env)?.FACTORY_API_KEY) });
+    const suffix = id.slice(PROVIDER_ID.length + 1);
+    const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : `Droid ${suffix}`;
+    accounts.push({ id, suffix, label, ...describeKey(record(entry.env)?.FACTORY_API_KEY) });
   }
   return { accounts, keychainAvailable: deps.platform === "darwin" };
 }
@@ -69,14 +68,9 @@ export async function saveAccount(input: SaveInput, deps: AdminDependencies): Pr
   if (labelError) return fail("label", labelError);
   const label = input.label.trim();
 
-  if (!suffix) {
-    // 默认账号可以改显示名和 API key，但不能新建。
-    if (input.create) return fail("general", "defaultLocked");
-  } else {
-    const suffixError = validateSuffix(suffix, input.create ? taken : []);
-    if (suffixError) return fail("suffix", suffixError);
-    if (!input.create && !existing) return fail("general", "notFound");
-  }
+  const suffixError = validateSuffix(suffix, input.create ? taken : []);
+  if (suffixError) return fail("suffix", suffixError);
+  if (!input.create && !existing) return fail("general", "notFound");
 
   const env: Record<string, unknown> = { ...(record(existing?.env) ?? {}) };
   let warning: { code: string; params?: Record<string, string> } | undefined;
@@ -108,7 +102,6 @@ export async function saveAccount(input: SaveInput, deps: AdminDependencies): Pr
 }
 
 export async function removeAccount(input: { suffix: string }, deps: AdminDependencies): Promise<RemoveResult> {
-  if (!input.suffix) return fail("general", "defaultLocked");
   const suffixError = validateSuffix(input.suffix);
   if (suffixError) return fail("suffix", suffixError);
   const id = providerId(input.suffix);

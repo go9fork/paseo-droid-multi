@@ -10,8 +10,6 @@ export interface DroidAccount {
   readonly apiKeySource?: { readonly kind: "config" };
 }
 
-export const DEFAULT_ACCOUNT: DroidAccount = Object.freeze({ id: PROVIDER_ID, label: PROVIDER_LABEL });
-
 // 与宿主对可配置插件 provider ID 的限制一致：小写字母、数字和连字符。
 export const ACCOUNT_ID = new RegExp(`^${PROVIDER_ID}-[a-z0-9]+(?:-[a-z0-9]+)*$`);
 
@@ -31,7 +29,7 @@ export function daemonRecordPath(providerId: string, home = paseoHome()): string
 }
 
 export function accountFor(providerId: string): DroidAccount {
-  return providerId === PROVIDER_ID ? DEFAULT_ACCOUNT : { id: providerId, label: providerId };
+  return { id: providerId, label: providerId };
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -47,22 +45,18 @@ export function readConfigApiKey(providerId: string, home = paseoHome()): string
   } catch { return undefined; }
 }
 
-/** 从 config.json 文本中解析额外账号；默认 provider 始终排在最前。 */
+/** 从 config.json 文本中解析账号：每个 droid-multi-<后缀> provider 都是一个同等的账号，不存在内置账号。 */
 export function parseAccounts(configText: string | undefined): DroidAccount[] {
-  const accounts: DroidAccount[] = [DEFAULT_ACCOUNT];
+  const accounts: DroidAccount[] = [];
   if (configText === undefined) return accounts;
   let providers: Record<string, unknown> | undefined;
   try { providers = record(record(record(JSON.parse(configText))?.agents)?.providers); }
-  catch { console.warn(`[${PROVIDER_ID}] 无法解析 Paseo 配置，仅注册默认 provider`); return accounts; }
+  catch { console.warn(`[${PROVIDER_ID}] 无法解析 Paseo 配置，不注册任何账号`); return accounts; }
   if (!providers) return accounts;
   const apiKeySource = (entry: Record<string, unknown>) => {
     const key = record(entry.env)?.FACTORY_API_KEY;
     return typeof key === "string" && key.trim() !== "" ? { apiKeySource: { kind: "config" as const } } : {};
   };
-  const defaultEntry = record(providers[PROVIDER_ID]) ?? {};
-  const defaultLabel = defaultEntry.label;
-  const labelled = typeof defaultLabel === "string" && defaultLabel.trim() ? defaultLabel.trim() : undefined;
-  accounts[0] = { id: PROVIDER_ID, label: labelled ?? PROVIDER_LABEL, ...apiKeySource(defaultEntry) };
   for (const id of Object.keys(providers).filter((key) => ACCOUNT_ID.test(key)).sort()) {
     const entry = record(providers[id]) ?? {};
     const label = typeof entry.label === "string" && entry.label.trim()
@@ -75,6 +69,6 @@ export function parseAccounts(configText: string | undefined): DroidAccount[] {
 /** 插件启动时同步读取；宿主要求 contribute 同步返回，账号变化后需重载插件。 */
 export function loadAccounts(home = paseoHome()): DroidAccount[] {
   let text: string | undefined;
-  try { text = readFileSync(join(home, "config.json"), "utf8"); } catch { /* 没有配置文件即只有默认账号。 */ }
+  try { text = readFileSync(join(home, "config.json"), "utf8"); } catch { /* 没有配置文件即没有账号。 */ }
   return parseAccounts(text);
 }

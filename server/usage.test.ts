@@ -49,15 +49,15 @@ test("key 被拒绝或读不到时给出明确状态，不泄露内容，也不�
   assert.equal(f.requests.length, before);
 });
 
-test("没有配置 API key 的账号不参与额度发现，默认账号配了 key 后与其他账号一样", async () => {
+test("没有配置 API key 的账号不参与额度发现，配了 key 后才参与", async () => {
   const none = createDroidUsageSource({}, { id: "droid-multi-a", label: "A" });
   assert.deepEqual(await none.discover({ kind: "global" }), []);
   assert.deepEqual(await none.discover({ kind: "session", provider: "droid-multi-a", env: {} }), []);
-  const base = createDroidUsageSource({}, { id: "droid-multi", label: "Droid", apiKeySource: { kind: "config" } });
-  assert.equal(base.id, "droid-multi-quota");
+  const base = createDroidUsageSource({}, { id: "droid-multi-b", label: "B", apiKeySource: { kind: "config" } });
+  assert.equal(base.id, "droid-multi-b-quota");
   assert.equal((await base.discover({ kind: "global" })).length, 1);
   assert.deepEqual(await base.discover({ kind: "session", provider: "droid-multi-a", env: {} }), []);
-  assert.deepEqual(await base.discover({ kind: "session", provider: "droid-multi", env: { FACTORY_AIRGAP_ENABLED: "TRUE" } }), []);
+  assert.deepEqual(await base.discover({ kind: "session", provider: "droid-multi-b", env: { FACTORY_AIRGAP_ENABLED: "TRUE" } }), []);
 });
 
 test("网络和 HTTP 错误不会暴露上游响应或异常内容", async () => {

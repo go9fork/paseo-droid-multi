@@ -18,9 +18,9 @@ function fake(providers: Providers = {}, platform = "darwin", existing: string[]
   return { deps, patches };
 }
 
-test("列出账号：默认账号在前，只暴露 key 的来源而不暴露 key", async () => {
+test("列出账号：按标识排序，忽略没有后缀的遗留条目，只暴露 key 的来源而不暴露 key", async () => {
   const { deps } = fake({
-    "droid-multi": { label: "Droid-默认" },
+    "droid-multi": { label: "遗留条目" },
     "droid-multi-b": { label: "账号B", env: { FACTORY_API_KEY: "keychain:factory-account-b" } },
     "droid-multi-a": { env: { FACTORY_API_KEY: "fk-secret-value" } },
     "droid-multi-c": { env: { FACTORY_API_KEY: "cmd:[\"op\",\"read\",\"x\"]" } },
@@ -28,7 +28,6 @@ test("列出账号：默认账号在前，只暴露 key 的来源而不暴露 ke
   });
   const result = await listAccounts(deps);
   assert.deepEqual(result.accounts.map((a) => [a.id, a.suffix, a.label, a.keySource, a.keyDetail]), [
-    ["droid-multi", "", "Droid-默认", "none", undefined],
     ["droid-multi-a", "a", "Droid a", "inline", undefined],
     ["droid-multi-b", "b", "账号B", "keychain", "factory-account-b"],
     ["droid-multi-c", "c", "Droid c", "cmd", "[\"op\",\"read\",\"x\"]"],
@@ -130,15 +129,13 @@ test("界面不再提供命令方式：保存接口拒绝 cmd，但手写的 cmd
   assert.deepEqual(patches, [{ providers: { "droid-multi-a": { label: "A2", env: { FACTORY_API_KEY: 'cmd:["op","read","x"]' } } } }]);
 });
 
-test("默认账号可以改显示名和 API key 来源，但不能新建", async () => {
+test("没有后缀的账号既不能新建也不能编辑，所有账号都必须带账号标识", async () => {
   const { deps, patches } = fake({ "droid-multi": { command: ["wrapper"] } });
-  assert.deepEqual(await saveAccount({ create: false, suffix: "", label: "Droid-默认", keyMode: "keep" }, deps), { ok: true, id: "droid-multi" });
-  assert.deepEqual(patches, [{ providers: { "droid-multi": { command: ["wrapper"], label: "Droid-默认" } } }]);
-  const keyed = fake({ "droid-multi": { command: ["wrapper"] } });
-  assert.deepEqual(await saveAccount({ create: false, suffix: "", label: "x", keyMode: "inline", value: "fk" }, keyed.deps), { ok: true, id: "droid-multi" });
-  assert.deepEqual(keyed.patches, [{ providers: { "droid-multi": { command: ["wrapper"], label: "x", env: { FACTORY_API_KEY: "fk" } } } }]);
-  const locked = { ok: false, field: "general", code: "defaultLocked" };
-  assert.deepEqual(await saveAccount({ create: true, suffix: "", label: "x", keyMode: "keep" }, fake().deps), locked);
+  const required = { ok: false, field: "suffix", code: "required" };
+  assert.deepEqual(await saveAccount({ create: true, suffix: "", label: "x", keyMode: "inline", value: "fk" }, deps), required);
+  assert.deepEqual(await saveAccount({ create: false, suffix: "", label: "x", keyMode: "keep" }, deps), required);
+  assert.deepEqual(await removeAccount({ suffix: "" }, deps), required);
+  assert.deepEqual(patches, []);
 });
 
 test("拒绝非法输入，返回错误码且不写任何东西", async () => {

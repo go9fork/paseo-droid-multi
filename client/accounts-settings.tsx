@@ -361,7 +361,7 @@ function AccountRow({ theme, account, first, menuOpen, confirming, busy, onToggl
           ) : (
             <>
               <MenuItem theme={theme} icon="Pencil" label={t("list.edit")} onPress={onEdit} />
-              {account.isDefault ? null : <MenuItem theme={theme} icon="Trash2" label={t("list.delete")} danger onPress={onAskDelete} />}
+              <MenuItem theme={theme} icon="Trash2" label={t("list.delete")} danger onPress={onAskDelete} />
             </>
           )}
         </View>
@@ -459,6 +459,7 @@ export function AccountsSettings({ theme }: PluginSurfaceProps) {
             style={(state) => ({
               flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12,
               borderBottomLeftRadius: 11, borderBottomRightRadius: 11,
+              borderTopLeftRadius: data.accounts.length === 0 ? 11 : 0, borderTopRightRadius: data.accounts.length === 0 ? 11 : 0,
               backgroundColor: isHovered(state) || state.pressed ? theme.colors.surface2 : "transparent",
             })}
           >

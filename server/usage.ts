@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hashAccountKey, unavailable, type UsageReport, type UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
-import { DEFAULT_ACCOUNT, readConfigApiKey, usageSourceId, type DroidAccount } from "./accounts";
+import { readConfigApiKey, usageSourceId, type DroidAccount } from "./accounts";
 import { parseFactoryQuota } from "./quota";
 import { resolveSecret } from "./secrets";
 
@@ -26,7 +26,7 @@ const defaults: DroidUsageDependencies = {
 };
 
 /** Reads an account's quota from Factory's billing endpoint with that account's own API key. */
-export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies> = {}, account: DroidAccount = DEFAULT_ACCOUNT): UsageSourceRegistration {
+export function createDroidUsageSource(overrides: Partial<DroidUsageDependencies> = {}, account: DroidAccount): UsageSourceRegistration {
   const deps = { ...defaults, ...overrides };
   return {
     id: usageSourceId(account), label: `Factory (${account.label})`, icon: "icon.svg", input: inputSchema,

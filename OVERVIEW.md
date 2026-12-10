@@ -12,7 +12,7 @@ Requires Node.js 22 or later, Paseo 0.13.0 or later, the Factory Droid CLI 1.0.0
 
 Accounts are managed on **Settings → Plugins → Droid Multi → Droid accounts**. Each account has a display name, a fixed `droid-multi-<id>` provider ID, and a choice of API key source: an existing macOS Keychain item, an environment variable, a file, or plain text in the configuration. The page never asks for a `keychain:` or `env:` prefix, never creates or reads Keychain items, and validates every field. The same settings can be written by hand in `config.json`; the README documents the key reference forms.
 
-Every account, including the default one, needs its own key. The default account can be renamed and re-keyed but not created or deleted. Quota is read per account with that account's key.
+Every account needs its own key, and all accounts are equal: there is no built-in default account. Quota is read per account with that account's key.
 
 Slash commands, including `/compact`, `/context`, and `/limits`, are available for every account.
 

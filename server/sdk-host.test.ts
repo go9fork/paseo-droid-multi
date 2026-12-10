@@ -32,9 +32,10 @@ test("按 Paseo 宿主方式编译并间接 eval 插件包时，SDK 依赖初始
     const runner = path.join(dir, "runner.mjs");
     await writeFile(bundle, await compileServerBundleLikePaseo());
     await writeFile(runner, HOST_EVALUATOR_SOURCE);
-    const emptyHome = path.join(dir, "empty-home");
-    await mkdir(emptyHome);
-    const result = await run(runner, [bundle], { ...process.env, PASEO_HOME: emptyHome });
+    const home = path.join(dir, "paseo-home");
+    await mkdir(home);
+    await writeFile(path.join(home, "config.json"), JSON.stringify({ version: 1, agents: { providers: { "droid-multi-a": { env: { FACTORY_API_KEY: "fake-a" } } } } }));
+    const result = await run(runner, [bundle], { ...process.env, PASEO_HOME: home });
     assert.equal(result.code, 0, result.stderr);
     const report = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { failures: string[]; registered: number };
     assert.deepEqual(report.failures, []);
@@ -65,8 +66,8 @@ test("宿主编译并校验后，按 config.json 中的账号注册多个 provid
     assert.equal(result.code, 0, result.stderr);
     const report = JSON.parse(result.stdout.trim().split("\n").at(-1)!) as { failures: string[]; providers: string[]; usageSources: string[] };
     assert.deepEqual(report.failures, []);
-    assert.deepEqual(report.providers, ["droid-multi", "droid-multi-a", "droid-multi-b"]);
-    assert.deepEqual(report.usageSources, ["droid-multi-quota", "droid-multi-a-quota", "droid-multi-b-quota"]);
+    assert.deepEqual(report.providers, ["droid-multi-a", "droid-multi-b"]);
+    assert.deepEqual(report.usageSources, ["droid-multi-a-quota", "droid-multi-b-quota"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

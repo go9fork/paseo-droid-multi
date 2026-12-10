@@ -82,7 +82,6 @@
     "envName": "只能包含字母、数字和下划线，且不能以数字开头",
     "filePath": "请填写绝对路径，或以 ~/ 开头",
     "notFound": "找不到该账号",
-    "defaultLocked": "默认账号不能新建或删除",
     "keychainUnsupported": "钥匙串仅在 macOS 可用",
     "unknown": "出错了"
   }

@@ -6,10 +6,9 @@ export const KEY_SOURCES = ["none", "keychain", "env", "file", "cmd", "inline"] 
 
 export const AccountSummary = z.object({
   id: z.string(),
-  /** 账号标识后缀；默认账号为空串。provider ID = droid-multi-<后缀>，创建后不可修改。 */
+  /** 账号标识后缀。provider ID = droid-multi-<后缀>，创建后不可修改。 */
   suffix: z.string(),
   label: z.string(),
-  isDefault: z.boolean(),
   keySource: z.enum(KEY_SOURCES),
   /** 钥匙串条目名、环境变量名、文件路径、命令数组文本；inline 与 none 没有。从不包含 key 本身。 */
   keyDetail: z.string().optional(),
@@ -32,7 +31,6 @@ const failure = z.object({
 export const saveAccount = defineRpc({
   name: "droid-multi.accounts.save",
   input: z.object({
-    /** 空串表示默认账号（只能改显示名）。 */
     suffix: z.string(),
     label: z.string(),
     /** true 表示新增：账号标识不能与已有账号重复；false 表示编辑已有账号。 */

@@ -5,7 +5,7 @@ export const LIMITS = { suffix: 32, label: 40, service: 200, value: 4096 } as co
 export const ERROR_CODES = [
   "required", "hasSpace", "suffixFormat", "tooLong", "duplicate", "control",
   "envName", "filePath",
-  "notFound", "defaultLocked", "keychainUnsupported", "unknown",
+  "notFound", "keychainUnsupported", "unknown",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

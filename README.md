@@ -15,7 +15,7 @@ Droid Multi connects the Factory Droid CLI to Paseo as an agent provider: stream
 - Node.js 22 or later.
 - Paseo 0.13.0 or later. The settings page uses the translations API added in 0.13.0.
 - The Factory Droid CLI 1.0.0 or later, installed. The plugin starts `droid daemon` through Factory's SDK and no longer reuses the CLI's own login.
-- A Factory API key for every account, including the default one.
+- A Factory API key for every account. All accounts are equal; there is no built-in default account.
 
 ## Installation
 
@@ -79,7 +79,7 @@ Paseo's `extends` cannot clone a plugin provider, so at startup the plugin reads
 {
   "agents": {
     "providers": {
-      "droid-multi": { "label": "Droid · Main", "env": { "FACTORY_API_KEY": "keychain:factory-account-a" } },
+      "droid-multi-a": { "label": "Droid · Account A", "env": { "FACTORY_API_KEY": "keychain:factory-account-a" } },
       "droid-multi-b": { "label": "Droid · Account B", "env": { "FACTORY_API_KEY": "keychain:factory-account-b" } }
     }
   }
@@ -97,8 +97,7 @@ Paseo's `extends` cannot clone a plugin provider, so at startup the plugin reads
 | `cmd:["op","read","op://vault/item/key"]` | Runs a command and uses its standard output; a JSON array of strings, not run through a shell, 10 second timeout |
 
 - Only `FACTORY_API_KEY` is resolved as a reference; other environment variables are passed to Droid unchanged. If a reference fails to resolve, the provider status reports the reason (the reference itself, never the output) and the session does not start.
-- The default account is configured the same way and needs its own key. The settings page can rename it and change its key source, but cannot create or delete it. The selector and the quota card both use its name.
-- The suffix may contain only lowercase letters, digits, and hyphens, a host limit on configurable plugin provider IDs. `label` is optional and defaults to `Droid Multi <suffix>`. The original `droid-multi` always exists. An account without `FACTORY_API_KEY` reports "no API key" and cannot start a session.
+- The suffix may contain only lowercase letters, digits, and hyphens, a host limit on configurable plugin provider IDs. `label` is optional and defaults to `Droid Multi <suffix>`. There is no built-in default account: with no `droid-multi-<suffix>` entry the plugin registers no provider, and a bare `droid-multi` entry is ignored. An account without `FACTORY_API_KEY` reports "no API key" and cannot start a session.
 - Each provider has its own state directory (`plugin-state/<provider-id>/v2/`), quota source (`<provider-id>-quota`), and model catalog. A session belongs only to the provider that created it.
 - **After editing `config.json` by hand, run `paseo reload` first, then `paseo plugin reload droid-multi`.** Reloading only the plugin makes the new provider appear before the host has read its `env`, so it can briefly report no API key.
 - The account list is read when the plugin starts. After adding or removing accounts, reload the plugin.

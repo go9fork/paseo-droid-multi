@@ -311,7 +311,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     ...(gates.settingsTimeoutMs === undefined ? {} : { settingsTimeoutMs: gates.settingsTimeoutMs }),
     ...(gates.usageReplayDelaysMs ? { usageReplayDelaysMs: gates.usageReplayDelaysMs } : {}),
   } as unknown as DroidDependencies;
-  const connection = await createDroidProvider(deps).connect({
+  const connection = await createDroidProvider(deps, { id: "droid-multi-a", label: "A" }).connect({
     versions: [1], capabilities: supported,
     launch: { command: "fake-droid", args: [], env: { FACTORY_API_KEY: "test-key" } },
   });

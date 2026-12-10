@@ -52,12 +52,12 @@ async function withPaseoHome<T>(config: unknown | undefined, run: () => Promise<
   }
 }
 
-test("没有账号配置时与单账号版本一致：只注册 droid-multi 及其额度源", async () => {
+test("没有账号配置时不注册任何 provider 和额度源，设置页仍可新增账号", async () => {
   await withPaseoHome(undefined, () => {
     const host = hostLikeContext();
     assert.equal(typeof contribute(host.server), "function");
-    assert.deepEqual([...host.providers.keys()], ["droid-multi"]);
-    assert.deepEqual([...host.usageSources.keys()], ["droid-multi-quota"]);
+    assert.deepEqual([...host.providers.keys()], []);
+    assert.deepEqual([...host.usageSources.keys()], []);
   });
 });
 
@@ -71,34 +71,32 @@ test("config.json 中的每个 droid-multi-<后缀> 都会注册独立 provider 
     const host = hostLikeContext();
     const cleanup = contribute(host.server);
     assert.equal(typeof cleanup, "function");
-    assert.deepEqual([...host.providers.keys()], ["droid-multi", "droid-multi-a", "droid-multi-b"]);
-    assert.deepEqual([...host.usageSources.keys()], ["droid-multi-quota", "droid-multi-a-quota", "droid-multi-b-quota"]);
+    assert.deepEqual([...host.providers.keys()], ["droid-multi-a", "droid-multi-b"]);
+    assert.deepEqual([...host.usageSources.keys()], ["droid-multi-a-quota", "droid-multi-b-quota"]);
     assert.equal(host.providers.get("droid-multi-a")!.label, "账号 A");
     assert.equal(host.providers.get("droid-multi-b")!.label, "Droid Multi b");
     for (const id of host.providers.keys()) assert(!id.startsWith("droid-native"));
   });
 });
 
-test("配置文件损坏时仍能注册默认 provider", async () => {
+test("配置文件损坏时不注册任何账号，插件仍能加载", async () => {
   await withPaseoHome("{broken", () => {
     const host = hostLikeContext();
     contribute(host.server);
-    assert.deepEqual([...host.providers.keys()], ["droid-multi"]);
+    assert.deepEqual([...host.providers.keys()], []);
   });
 });
 
-test("createDroidProvider 按账号设置 ID 与标签，默认参数保持原行为", () => {
-  assert.equal(createDroidProvider().id, "droid-multi");
-  assert.equal(createDroidProvider().label, "Droid Multi");
+test("createDroidProvider 按账号设置 ID 与标签", () => {
   const provider = createDroidProvider(undefined, { id: "droid-multi-a", label: "账号 A" });
   assert.equal(provider.id, "droid-multi-a");
   assert.equal(provider.label, "账号 A");
 });
 
-test("账号额度源只处理自己 provider 的会话，默认源不接管账号会话", async () => {
+test("账号额度源只处理自己 provider 的会话，不接管其他账号的会话", async () => {
   const account = accountFor("droid-multi-a");
   const source = createDroidUsageSource({}, { ...account, apiKeySource: { kind: "config" } });
-  const base = createDroidUsageSource({}, { ...accountFor("droid-multi"), apiKeySource: { kind: "config" } });
+  const base = createDroidUsageSource({}, { ...accountFor("droid-multi-b"), apiKeySource: { kind: "config" } });
   assert.equal(source.id, usageSourceId(account));
   const env = { HOME: "/isolated" };
   assert.deepEqual(await source.discover({ kind: "session", provider: "droid-multi", env }), []);
