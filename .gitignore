@@ -27,3 +27,6 @@ credentials.*.json
 
 # 本地临时资料与交接记录
 /tmp/
+
+# 项目内 worktree
+/.worktrees/
