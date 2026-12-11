@@ -6,7 +6,7 @@
   "media": ["assets/screenshot-settings-en.png"],
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"], ["npm", "run", "build"]],
   "requirements": {
-    "paseo": ">=0.13.0"
+    "paseo": ">=0.20.3"
   },
   "translations": {
     "ar": {

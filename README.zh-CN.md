@@ -13,7 +13,7 @@ Droid Multi 把 Factory Droid CLI 接入 Paseo，作为 agent provider 提供流
 ## 环境要求
 
 - Node.js 22 或更新版本。
-- Paseo 0.13.0 或更新版本。设置页用到 0.13.0 新增的国际化接口。
+- Paseo 0.20.3 或更新版本（本插件的测试版本）。设置页用到 0.13.0 新增的国际化接口。
 - 已安装 Factory Droid CLI 1.26.0 或更新版本（已在 1.30.0 上验证）。插件通过 Factory SDK 启动 `droid daemon`，不再复用 CLI 自己的登录。
 - 每个账号都需要一个 Factory API Key。所有账号地位相同，没有内置默认账号。
 
