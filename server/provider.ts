@@ -67,6 +67,8 @@ export interface DroidDependencies {
   resolveEnv?: typeof resolveApiKeyEnv;
   /** Whether the account's Standard pool is usable; undefined leaves the catalog unfiltered. */
   standardUsage?: (request: StandardUsageRequest) => Promise<StandardUsage | undefined>;
+  /** How long a Standard-pool answer is reused when computing the catalog cache key. */
+  standardUsageTtlMs?: number;
   limits?: (env: Readonly<Record<string, string>>, source: undefined, account: DroidAccount) => Promise<string>;
   commandTimeoutMs?: number;
   compactionTimeoutMs?: number;
@@ -78,12 +80,36 @@ const defaults: DroidDependencies = {};
 const COMPACTION_TIMEOUT_MS = 300_000;
 
 export function createDroidProvider(deps: DroidDependencies = defaults, account: DroidAccount): ProviderRegistration {
+  // Paseo evaluates the cache key several times per catalog read, so the billing API must not be hit each time.
+  const blockedByLaunch = new Map<string, { at: number; blocked: Promise<boolean> }>();
+  async function standardBlocked(launch: ProviderLaunch): Promise<boolean> {
+    const identity = JSON.stringify(Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b)));
+    const cached = blockedByLaunch.get(identity);
+    const ttl = deps.standardUsageTtlMs ?? 30_000;
+    if (cached && Date.now() - cached.at < ttl) return cached.blocked;
+    const blocked = (async () => {
+      try {
+        const { FACTORY_API_KEY, ...env } = await (deps.resolveEnv ?? resolveApiKeyEnv)(launch.env);
+        if (!FACTORY_API_KEY?.trim()) return false;
+        return (await (deps.standardUsage ?? fetchStandardUsage)({ apiKey: FACTORY_API_KEY.trim(), env }))?.status === "unavailable";
+      } catch { return false; }
+    })();
+    blockedByLaunch.set(identity, { at: Date.now(), blocked });
+    return blocked;
+  }
   return {
     id: account.id,
     label: account.label,
     description: "Factory Droid through its direct SDK protocol",
     icon: "icon.svg",
     command: ["droid"],
+    // Paseo keeps a catalog until its key changes. Tie the key to whether the Standard pool is usable, so
+    // the picker drops Standard models when the quota runs out and brings them back after it resets.
+    async getCatalogCacheKey({ launch }) {
+      if (!launch) return undefined;
+      const env = Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b));
+      return createHash("sha256").update(JSON.stringify(["droid-multi/1", launch.command, launch.args, env, await standardBlocked(launch)])).digest("hex");
+    },
     async status({ launch: configured }) {
       if (!configured) return { available: false, diagnostic: "Install Droid, then add a Factory API key for this account." };
       let launch: ProviderLaunch;

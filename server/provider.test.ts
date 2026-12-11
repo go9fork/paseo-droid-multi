@@ -2338,3 +2338,48 @@ test("steering ACK during a delayed terminal checkpoint cannot falsely acknowled
     assert.equal(h.natives[0].streamCalls, 1);
   } finally { held.release.resolve(); ack.resolve(); release.resolve(); await h.cleanup(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("the catalog cache key follows whether the Standard pool is usable and never exposes the API key", async () => {
+  let status: "available" | "unavailable" | "extra-usage" | undefined = "available";
+  let calls = 0;
+  const provider = createDroidProvider({
+    resolveEnv: async (env) => env,
+    standardUsageTtlMs: 0,
+    standardUsage: async () => { calls++; return status ? { status } : undefined; },
+  }, { id: "droid-multi-a", label: "A" });
+  const launch = (key: string) => ({ command: "fake-droid", args: [], env: { FACTORY_API_KEY: key } });
+  const key = (k = "secret-key") => provider.getCatalogCacheKey!({ scope: "global", launch: launch(k) });
+
+  const open = await key();
+  assert.equal(await key(), open);
+  status = "extra-usage"; assert.equal(await key(), open);
+  status = undefined; assert.equal(await key(), open);
+  status = "unavailable";
+  const blocked = await key();
+  assert.notEqual(blocked, open);
+  status = "available"; assert.equal(await key(), open);
+  assert.notEqual(await key("another-key"), open);
+  assert(!open!.includes("secret-key"));
+  assert.equal(await provider.getCatalogCacheKey!({ scope: "global" }), undefined);
+  assert(calls > 0);
+});
+
+test("the catalog cache key reuses a recent Standard pool answer instead of calling the billing API again", async () => {
+  let calls = 0;
+  const provider = createDroidProvider({
+    resolveEnv: async (env) => env,
+    standardUsage: async () => { calls++; return { status: "unavailable" }; },
+  }, { id: "droid-multi-a", label: "A" });
+  const options = { scope: "global" as const, launch: { command: "fake-droid", args: [], env: { FACTORY_API_KEY: "k" } } };
+  await Promise.all([provider.getCatalogCacheKey!(options), provider.getCatalogCacheKey!(options), provider.getCatalogCacheKey!(options)]);
+  await provider.getCatalogCacheKey!(options);
+  assert.equal(calls, 1);
+});
+
+test("the catalog cache key still resolves when the Standard pool cannot be read", async () => {
+  const provider = createDroidProvider({
+    resolveEnv: async () => { throw new Error("keychain locked"); },
+  }, { id: "droid-multi-a", label: "A" });
+  const key = await provider.getCatalogCacheKey!({ scope: "global", launch: { command: "fake-droid", args: [], env: { FACTORY_API_KEY: "keychain:x" } } });
+  assert.equal(typeof key, "string");
+});
