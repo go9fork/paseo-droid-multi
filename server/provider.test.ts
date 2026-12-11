@@ -128,7 +128,7 @@ class FakeNative {
     } else if (event.type === "tool_progress") {
       this.notify({ type: "tool_progress_update", toolUseId: event.toolUseId, toolName: event.toolName, update: event.update });
     } else if (event.type === "working_state_changed") {
-      this.notify({ type: "droid_working_state_changed", newState: event.state });
+      this.notify({ type: "droid_working_state_changed", newState: event.state, ...(event.activity ? { activity: event.activity } : {}) });
     } else if (event.type === "token_usage_update") {
       this.notify({ type: "session_token_usage_changed", tokenUsage: { ...event, cacheCreationTokens: event.cacheCreationTokens ?? 0, thinkingTokens: event.thinkingTokens ?? 0 } });
     } else if (event.type === "error") {
@@ -2108,6 +2108,153 @@ test("a native background wakeup cancels prompt preparation without clearing bac
     backgroundComplete(h.natives[0]);
     await h.waitFor("session.turn", (e) => e.state === "completed");
   } finally { prepared.resolve({ text: "Cleanup", timelineText: "Cleanup", options: {} }); await h.cleanup(); }
+});
+
+function awaitBackgroundWork(native: FakeNative) {
+  native.notify({ type: "droid_working_state_changed", newState: "idle", activity: "awaiting_background_work" });
+}
+const turnEvents = (h: Awaited<ReturnType<typeof setup>>) =>
+  h.events.filter((e): e is Extract<ProviderEvent, { type: "session.turn" }> => e.type === "session.turn");
+
+test("a session owed background work stays running until its wake-up report completes", async () => {
+  const h = await setup();
+  try {
+    await h.open(); await h.prompt();
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    const after = h.events.length;
+    const native = h.natives[0];
+    awaitBackgroundWork(native);
+    const waiting = await h.waitFor("session.turn", (e) => e.state === "started", after);
+    assert.equal(h.terminalTurns().length, 1, "Waiting must not finish anything by itself");
+    backgroundStart(native);
+    native.notify({ type: "assistant_text_delta", messageId: "subagent-report", blockIndex: 0, textDelta: "Subagent " });
+    native.notify({ type: "assistant_text_delta", messageId: "subagent-report", blockIndex: 0, textDelta: "report." });
+    native.notify({ type: "create_message", message: { id: "subagent-report", role: "assistant", content: [{ type: "text", text: "Subagent report." }], createdAt: 0, updatedAt: 0 } });
+    backgroundComplete(native);
+    await h.waitFor("session.turn", (e) => e.state === "completed", after);
+    const states = turnEvents(h).map((e) => e.state);
+    assert.deepEqual(states, ["started", "completed", "started", "completed"]);
+    const turns = turnEvents(h);
+    assert.equal(turns[2].turnId, waiting.turnId);
+    assert.equal(turns[3].turnId, waiting.turnId, "The wake-up must continue the waiting turn instead of opening another");
+    const saved = await h.waitFor("session.persistence", () => true, after);
+    const snapshot = await h.snapshotStore.load(saved.persistence);
+    assert.equal(snapshot.items.filter((i) => i.type === "assistant_message" && i.text === "Subagent report.").length, 1);
+    assert.equal(native.streamCalls, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("a waiting turn ends when Droid reports plain idle and nothing woke the session", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    awaitBackgroundWork(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    h.natives[0].notify({ type: "droid_working_state_changed", newState: "idle" });
+    const done = await h.waitFor("session.turn", (e) => e.state === "completed");
+    assert.equal(done.state, "completed");
+    awaitBackgroundWork(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started", h.events.indexOf(done) + 1);
+    assert.equal(turnEvents(h).length, 3, "A new owed-work report opens one new waiting turn");
+    h.natives[0].notify({ type: "droid_working_state_changed", newState: "idle", activity: "awaiting_background_work" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(turnEvents(h).length, 3, "A repeated report must not open a second turn while one is waiting");
+  } finally { await h.cleanup(); }
+});
+
+test("a repeated owed-work report during an active wake-up does not open another turn", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    awaitBackgroundWork(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    backgroundStart(h.natives[0]);
+    awaitBackgroundWork(h.natives[0]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(turnEvents(h).length, 1);
+    backgroundComplete(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    const last = turnEvents(h).at(-1)!;
+    assert.equal(last.state === "started", true, "Work still owed after the wake-up keeps the session running");
+    h.natives[0].notify({ type: "droid_working_state_changed", newState: "idle" });
+    await h.waitFor("session.turn", (e) => e.turnId === last.turnId && e.state === "completed");
+  } finally { await h.cleanup(); }
+});
+
+test("an owed-work report that precedes the completion still keeps the session running afterwards", async () => {
+  const held = heldTurn();
+  const h = await setup(held.script);
+  try {
+    await h.open(); await h.prompt(); await held.started.promise;
+    awaitBackgroundWork(h.natives[0]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(turnEvents(h).length, 1, "The foreground turn still owns the session");
+    held.release.resolve();
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    const waiting = await h.waitFor("session.turn", (e) => e.state === "started" && e.turnId !== turnEvents(h)[0].turnId);
+    assert.deepEqual(turnEvents(h).map((e) => e.state), ["started", "completed", "started"]);
+    assert.notEqual(waiting.turnId, turnEvents(h)[0].turnId);
+  } finally { held.release.resolve(); await h.cleanup(); }
+});
+
+test("Stop ends a waiting turn without failing the session even when Droid rejects the interrupt", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    const native = h.natives[0];
+    native.interrupt = async () => { native.interruptCalls++; throw new Error("No active turn to interrupt"); };
+    awaitBackgroundWork(native);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    await h.connection.send({ type: "session.interrupt", requestId: "stop-waiting", sessionId: "session" });
+    await h.waitFor("request.completed", (e) => e.requestId === "stop-waiting");
+    assert.equal(h.terminalTurns().length, 1);
+    assert.equal((h.terminalTurns()[0] as Extract<ProviderEvent, { type: "session.turn" }>).state, "canceled");
+    assert.equal(h.events.filter((e) => e.type === "session.runtime_failed").length, 0);
+    assert.equal(native.interruptCalls, 1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(turnEvents(h).length, 2, "Stop must not reopen a waiting turn by itself");
+    const after = h.events.length;
+    await h.prompt("after-stop");
+    await h.waitFor("session.turn", (e) => e.state === "completed", after);
+    assert.equal(native.streamCalls, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("steering a waiting session keeps its single turn", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    awaitBackgroundWork(h.natives[0]);
+    const waiting = await h.waitFor("session.turn", (e) => e.state === "started");
+    await h.sendPrompt("steer-waiting", [{ type: "text", text: "Also check the logs" }], "steer");
+    await h.sent("steer-waiting");
+    const accepted = await h.waitFor("session.prompt_result", (e) => e.clientMessageId === "steer-waiting");
+    assert.equal(accepted.result.type, "steer");
+    assert.equal(h.steerCalls.length, 1);
+    h.natives[0].notify({ type: "create_message", message: { id: "steered-turn", role: "user", content: [{ type: "text", text: "Also check the logs" }], createdAt: 0, updatedAt: 0 } });
+    h.natives[0].notify({ type: "droid_working_state_changed", newState: "thinking" });
+    backgroundComplete(h.natives[0], "steered-turn");
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    assert.equal(turnEvents(h).length, 2);
+    assert.equal(turnEvents(h)[1].turnId, waiting.turnId);
+  } finally { await h.cleanup(); }
+});
+
+test("closing the session cancels a waiting turn", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    awaitBackgroundWork(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    await h.connection.send({ type: "session.close", requestId: "close-waiting", sessionId: "session" });
+    await h.waitFor("request.completed", (e) => e.requestId === "close-waiting");
+    assert.equal(h.terminalTurns().length, 1);
+    assert.equal((h.terminalTurns()[0] as Extract<ProviderEvent, { type: "session.turn" }>).state, "canceled");
+    const after = h.events.length;
+    awaitBackgroundWork(h.natives[0]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(h.events.length, after, "A closed session must not open a waiting turn");
+  } finally { await h.cleanup(); }
 });
 
 test("legacy empty snapshots migrate without filling history and missing v2 state never creates a new native session", async () => {

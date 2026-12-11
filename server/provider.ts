@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   startDaemon,
+  DroidIdleActivity,
   ConnectionClosedError,
   TimeoutError as DroidTimeoutError,
   type DroidSession,
@@ -130,6 +131,8 @@ interface Turn {
   releaseFinished: () => void;
   outcome?: TurnOutcome;
   finishing?: boolean;
+  /** Droid is idle but owes background work; no native turn has started yet. */
+  awaiting?: boolean;
 }
 interface Slot {
   id: string;
@@ -166,6 +169,8 @@ interface Slot {
   usageReplayTimers: Set<ReturnType<typeof setTimeout>>;
   textFlushTimer?: ReturnType<typeof setTimeout>;
   turn?: Turn;
+  /** Latest idle activity reported by Droid, independent of the turn lifecycle. */
+  awaitingBackground?: boolean;
   nextNativeTurnId?: string;
   completedNativeTurns: Set<string>;
   eventWork: Promise<void>;
@@ -293,6 +298,12 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (origin === "background") emit({ type: "session.turn", sessionId: slot.id, turnId: turn.id, state: "started" });
     return turn;
   }
+  // Droid reports the turn's result first and only then that the session is
+  // still owed background work. Without an open turn Paseo reads it as finished.
+  function beginAwaitingTurn(slot: Slot) {
+    if (slot.turn || slot.closing || slot.failed || closed || slot.interrupting) return;
+    beginTurn(slot, "background").awaiting = true;
+  }
   function rememberCompletion(slot: Slot, nativeId?: string) {
     if (!nativeId) return;
     slot.completedNativeTurns.add(nativeId);
@@ -318,6 +329,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     emit({ type: "session.turn", sessionId: slot.id, turnId: turn.id, ...outcome });
     turn.releaseFinished();
     void refreshContext(slot);
+    if (outcome.state === "completed" && slot.awaitingBackground) beginAwaitingTurn(slot);
   }
   function completionOutcome(completion: NativeCompletion): TurnOutcome {
     if (completion.reason === "completed" || completion.reason === "spec_handoff") return { state: "completed" };
@@ -347,14 +359,27 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     }
     const event = update.message;
     if (event.type === "user" && event.message.content.some((block) => block.type === "text")) {
-      if (!slot.turn) slot.nextNativeTurnId = event.message.id;
+      if (slot.turn?.awaiting) {
+        // The message that wakes the session names the native turn that follows.
+        slot.turn.nativeId ??= event.message.id;
+        slot.turn.awaiting = false;
+      } else if (!slot.turn) slot.nextNativeTurnId = event.message.id;
       else if (slot.turn.origin === "foreground" && !slot.turn.nativeId && event.message.visibility !== "llm_only")
         slot.turn.nativeId = event.message.id;
     }
+    const awaiting = event.type === "working_state_changed" && event.state === "idle" && event.activity === DroidIdleActivity.AwaitingBackgroundWork;
+    if (event.type === "working_state_changed") slot.awaitingBackground = awaiting;
     const work = event.type === "working_state_changed" ? event.state !== "idle"
       : event.type === "assistant_text_delta" || event.type === "thinking_text_delta" || event.type === "assistant" ||
         event.type === "tool_call" || event.type === "tool_call_delta";
+    if (work && slot.turn?.awaiting) slot.turn.awaiting = false;
     if (work && !slot.turn) beginTurn(slot, "background");
+    if (awaiting) beginAwaitingTurn(slot);
+    else if (event.type === "working_state_changed" && event.state === "idle" && slot.turn?.awaiting) {
+      // Nothing is owed any more and no wake-up came: do not leave Paseo spinning.
+      await finishTurn(slot, slot.turn, { state: "completed" });
+      return;
+    }
     for (const value of slot.timeline.handle(event)) item(slot, value);
     scheduleTextFlush(slot);
     if (event.type === "settings_updated") {
@@ -827,6 +852,17 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
           try {
             if (slot.commandKind === "compact") await failRuntime(slot, new Error("Droid compaction interrupted; reopen the session before continuing."));
             await commandWork.catch(() => {});
+          } finally { slot.interrupting = false; }
+          break;
+        }
+        if (slot.turn?.awaiting) {
+          // No native turn runs, so there is nothing a failed interrupt could leave
+          // in an unknown state. Ending Paseo's wait must not break the session.
+          slot.interrupting = true;
+          slot.awaitingBackground = false;
+          try {
+            await withDeadline(() => slot.native.interrupt(), deps.interruptTimeoutMs ?? 10_000, "Droid did not stop in time.").catch((error) => noteFailure(slot.daemon, error));
+            await enqueue(slot, async () => { if (slot.turn) await finishTurn(slot, slot.turn, { state: "canceled" }); });
           } finally { slot.interrupting = false; }
           break;
         }
