@@ -222,6 +222,7 @@ interface SetupOptions {
   afterSubscribe?: (native: FakeNative) => void;
   catalog?: (call: number, env: Readonly<Record<string, string>>, cwd?: string) => Promise<ModelInfo[]>;
   standardUsage?: StandardUsage;
+  trace?: (line: string) => void;
 }
 
 async function setup(script: Script = successful, gates: SetupOptions = {}) {
@@ -306,6 +307,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     createPool: () => pool,
     version: async () => gates.version ?? "0.249.0",
     standardUsage: async () => gates.standardUsage,
+    ...(gates.trace ? { trace: gates.trace } : {}),
     limits: gates.limits,
     commandTimeoutMs: gates.commandTimeoutMs,
     compactionTimeoutMs: gates.compactionTimeoutMs,
@@ -2382,4 +2384,40 @@ test("the catalog cache key still resolves when the Standard pool cannot be read
   }, { id: "droid-multi-a", label: "A" });
   const key = await provider.getCatalogCacheKey!({ scope: "global", launch: { command: "fake-droid", args: [], env: { FACTORY_API_KEY: "keychain:x" } } });
   assert.equal(typeof key, "string");
+});
+
+test("turn trace shows what opened and closed each turn and never carries message content", async () => {
+  const lines: string[] = [];
+  const h = await setup(successful, { trace: (line) => lines.push(line) });
+  try {
+    await h.open(); await h.prompt();
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    const native = h.natives[0];
+    const after = h.events.length;
+    native.notify({ type: "droid_working_state_changed", newState: "idle", activity: "awaiting_background_work" });
+    await h.waitFor("session.turn", (e) => e.state === "started", after);
+    backgroundStart(native);
+    native.notify({ type: "assistant_text_delta", messageId: "m", blockIndex: 0, textDelta: "SECRET-BODY" });
+    backgroundComplete(native);
+    await h.waitFor("session.turn", (e) => e.state === "completed", after);
+    const text = lines.join("\n");
+    assert.match(text, /begin foreground/);
+    assert.match(text, /end foreground .* completed/);
+    assert.match(text, /state=idle activity=awaiting_background_work open=none/);
+    assert.match(text, /begin background/);
+    assert.match(text, /completion native=\S+ reason=completed open=background\//);
+    assert(!text.includes("SECRET-BODY"));
+    assert(!text.includes("test-key"));
+  } finally { await h.cleanup(); }
+});
+
+test("turn trace names the event that opened a background turn without any open turn", async () => {
+  const lines: string[] = [];
+  const h = await setup(successful, { trace: (line) => lines.push(line) });
+  try {
+    await h.open();
+    h.natives[0].notify({ type: "assistant_text_delta", messageId: "stray", blockIndex: 0, textDelta: "late" });
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    assert(lines.some((line) => /work without an open turn: assistant_text_delta/.test(line)));
+  } finally { await h.cleanup(); }
 });

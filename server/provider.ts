@@ -67,6 +67,8 @@ export interface DroidDependencies {
   resolveEnv?: typeof resolveApiKeyEnv;
   /** Whether the account's Standard pool is usable; undefined leaves the catalog unfiltered. */
   standardUsage?: (request: StandardUsageRequest) => Promise<StandardUsage | undefined>;
+  /** Receives one line per turn lifecycle event; defaults to the plugin log. Never carries message content. */
+  trace?: (line: string) => void;
   /** How long a Standard-pool answer is reused when computing the catalog cache key. */
   standardUsageTtlMs?: number;
   limits?: (env: Readonly<Record<string, string>>, source: undefined, account: DroidAccount) => Promise<string>;
@@ -299,6 +301,11 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     return slot.lastPersistence;
   }
 
+  // A turn that Paseo shows as running while Droid is idle is only diagnosable from the order of these events.
+  function trace(slot: Slot, text: string) {
+    const line = `${slot.id.slice(0, 8)} ${text}`;
+    if (deps.trace) deps.trace(line); else console.log(`[droid-multi] turn-trace ${line}`);
+  }
   function enqueue(slot: Slot, work: () => Promise<void> | void): Promise<void> {
     slot.eventWork = slot.eventWork.then(work).catch(async () => {
       await failRuntime(slot, new Error("Droid event processing failed"));
@@ -322,6 +329,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     slot.activeTurnId = turn.id;
     slot.busy = true;
     if (origin === "background") emit({ type: "session.turn", sessionId: slot.id, turnId: turn.id, state: "started" });
+    trace(slot, `begin ${origin} native=${turn.nativeId ?? "-"}`);
     return turn;
   }
   // Droid reports the turn's result first and only then that the session is
@@ -353,6 +361,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     slot.activeTurnId = undefined;
     slot.busy = false;
     emit({ type: "session.turn", sessionId: slot.id, turnId: turn.id, ...outcome });
+    trace(slot, `end ${turn.origin} native=${turn.nativeId ?? "-"} ${outcome.state}`);
     turn.releaseFinished();
     void refreshContext(slot);
     if (outcome.state === "completed" && slot.awaitingBackground) beginAwaitingTurn(slot);
@@ -366,15 +375,17 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (slot.closing || closed || slot.failed) return;
     if (update.type === "completion") {
       const completion = update.completion;
-      if (completion.turnId && slot.completedNativeTurns.has(completion.turnId)) return;
+      const seen = `completion native=${completion.turnId ?? "-"} reason=${completion.reason} open=${slot.turn ? `${slot.turn.origin}/${slot.turn.nativeId ?? "-"}` : "none"}`;
+      if (completion.turnId && slot.completedNativeTurns.has(completion.turnId)) { trace(slot, `${seen} ignored=duplicate`); return; }
       let turn = slot.turn;
-      if (turn?.nativeId && completion.turnId && turn.nativeId !== completion.turnId) return;
+      if (turn?.nativeId && completion.turnId && turn.nativeId !== completion.turnId) { trace(slot, `${seen} ignored=other-turn`); return; }
       if (!turn) {
         // Empty autonomous turns can complete without a text/tool notification.
-        if (!completion.turnId) return;
+        if (!completion.turnId) { trace(slot, `${seen} ignored=no-turn-id`); return; }
         slot.nextNativeTurnId = completion.turnId;
         turn = beginTurn(slot, "background");
       }
+      trace(slot, seen);
       turn.nativeId ??= completion.turnId;
       publishUsage(slot, {
         inputTokens: completion.tokenUsage.inputTokens, outputTokens: completion.tokenUsage.outputTokens,
@@ -394,12 +405,18 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         slot.turn.nativeId = event.message.id;
     }
     const awaiting = event.type === "working_state_changed" && event.state === "idle" && event.activity === DroidIdleActivity.AwaitingBackgroundWork;
-    if (event.type === "working_state_changed") slot.awaitingBackground = awaiting;
+    if (event.type === "working_state_changed") {
+      slot.awaitingBackground = awaiting;
+      trace(slot, `state=${event.state} activity=${event.activity ?? "-"} open=${slot.turn ? `${slot.turn.origin}${slot.turn.awaiting ? "/awaiting" : ""}` : "none"}`);
+    }
     const work = event.type === "working_state_changed" ? event.state !== "idle"
       : event.type === "assistant_text_delta" || event.type === "thinking_text_delta" || event.type === "assistant" ||
         event.type === "tool_call" || event.type === "tool_call_delta";
     if (work && slot.turn?.awaiting) slot.turn.awaiting = false;
-    if (work && !slot.turn) beginTurn(slot, "background");
+    if (work && !slot.turn) {
+      trace(slot, `work without an open turn: ${event.type}${event.type === "working_state_changed" ? ` state=${event.state}` : ""}`);
+      beginTurn(slot, "background");
+    }
     if (awaiting) beginAwaitingTurn(slot);
     else if (event.type === "working_state_changed" && event.state === "idle" && slot.turn?.awaiting) {
       // Nothing is owed any more and no wake-up came: do not leave Paseo spinning.
