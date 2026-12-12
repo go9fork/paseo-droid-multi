@@ -2388,6 +2388,70 @@ test("the catalog cache key still resolves when the Standard pool cannot be read
   assert.equal(typeof key, "string");
 });
 
+const commandsRunning = (native: FakeNative, count: number) => native.notify({
+  type: "background_processes_changed", capturedAtMs: 0,
+  processes: Array.from({ length: count }, (_, i) => ({ id: `call-${i}`, pid: 100 + i, command: "pnpm dev", startedAtMs: 0 })),
+});
+const owedWork = (native: FakeNative, count: number) =>
+  native.notify({ type: "droid_working_state_changed", newState: "idle", activity: "awaiting_background_work", backgroundWork: count });
+
+test("a command left running does not keep the session running, and its exit still wakes the session", async () => {
+  const h = await setup();
+  try {
+    await h.open(); await h.prompt();
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    const native = h.natives[0];
+    commandsRunning(native, 1);
+    owedWork(native, 1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(turnEvents(h).map((e) => e.state), ["started", "completed"], "A dev server must not open a waiting turn");
+    const after = h.events.length;
+    backgroundStart(native);
+    await h.waitFor("session.turn", (e) => e.state === "started", after);
+    backgroundComplete(native);
+    await h.waitFor("session.turn", (e) => e.state === "completed", after);
+    assert.deepEqual(turnEvents(h).map((e) => e.state), ["started", "completed", "started", "completed"]);
+  } finally { await h.cleanup(); }
+});
+
+test("a command left running does not hold the turn that started it", async () => {
+  const held = heldTurn();
+  const h = await setup(held.script);
+  try {
+    await h.open(); await h.prompt(); await held.started.promise;
+    commandsRunning(h.natives[0], 1);
+    owedWork(h.natives[0], 1);
+    held.release.resolve();
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(turnEvents(h).map((e) => e.state), ["started", "completed"]);
+  } finally { await h.cleanup(); }
+});
+
+test("work beyond the running commands, such as a subagent, still keeps the session running", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    commandsRunning(h.natives[0], 1);
+    owedWork(h.natives[0], 2);
+    const waiting = await h.waitFor("session.turn", (e) => e.state === "started");
+    owedWork(h.natives[0], 1);
+    const done = await h.waitFor("session.turn", (e) => e.turnId === waiting.turnId && e.state === "completed");
+    assert.equal(done.state, "completed", "Once only the command is left the waiting turn ends");
+  } finally { await h.cleanup(); }
+});
+
+test("an exited command stops counting as owed work", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    commandsRunning(h.natives[0], 1);
+    commandsRunning(h.natives[0], 0);
+    owedWork(h.natives[0], 1);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+  } finally { await h.cleanup(); }
+});
+
 test("turn trace shows what opened and closed each turn and never carries message content", async () => {
   const lines: string[] = [];
   const h = await setup(successful, { trace: (line) => lines.push(line) });
@@ -2405,7 +2469,7 @@ test("turn trace shows what opened and closed each turn and never carries messag
     const text = lines.join("\n");
     assert.match(text, /begin foreground/);
     assert.match(text, /end foreground .* completed/);
-    assert.match(text, /state=idle activity=awaiting_background_work open=none/);
+    assert.match(text, /state=idle activity=awaiting_background_work work=- commands=- open=none/);
     assert.match(text, /begin background/);
     assert.match(text, /completion native=\S+ reason=completed open=background\//);
     assert(!text.includes("SECRET-BODY"));

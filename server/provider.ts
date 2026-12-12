@@ -203,6 +203,9 @@ interface Slot {
   turn?: Turn;
   /** Latest idle activity reported by Droid, independent of the turn lifecycle. */
   awaitingBackground?: boolean;
+  /** Background work and background processes Droid last reported; their difference is the work that is not a plain command. */
+  backgroundWork?: number;
+  backgroundProcesses?: number;
   nextNativeTurnId?: string;
   completedNativeTurns: Set<string>;
   eventWork: Promise<void>;
@@ -414,6 +417,8 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       await finishTurn(slot, turn, completionOutcome(completion));
       return;
     }
+    if (update.type === "background-work") { slot.backgroundWork = update.count; return; }
+    if (update.type === "background-processes") { slot.backgroundProcesses = update.count; return; }
     const event = update.message;
     if (event.type === "user" && event.message.content.some((block) => block.type === "text")) {
       if (slot.turn?.awaiting) {
@@ -424,10 +429,14 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       else if (slot.turn.origin === "foreground" && !slot.turn.nativeId && event.message.visibility !== "llm_only")
         slot.turn.nativeId = event.message.id;
     }
-    const awaiting = event.type === "working_state_changed" && event.state === "idle" && event.activity === DroidIdleActivity.AwaitingBackgroundWork;
+    // A command left running (a dev server, a watcher) is reported as owed work too, but it
+    // wakes nothing until it exits, so Paseo must not show the session as running meanwhile.
+    // Droid counts commands, Tasks and Scripts together; only older Droids omit the count.
+    const onlyCommands = slot.backgroundWork !== undefined && slot.backgroundWork <= (slot.backgroundProcesses ?? 0);
+    const awaiting = event.type === "working_state_changed" && event.state === "idle" && event.activity === DroidIdleActivity.AwaitingBackgroundWork && !onlyCommands;
     if (event.type === "working_state_changed") {
       slot.awaitingBackground = awaiting;
-      trace(slot, `state=${event.state} activity=${event.activity ?? "-"} open=${slot.turn ? `${slot.turn.origin}${slot.turn.awaiting ? "/awaiting" : ""}` : "none"}`);
+      trace(slot, `state=${event.state} activity=${event.activity ?? "-"} work=${slot.backgroundWork ?? "-"} commands=${slot.backgroundProcesses ?? "-"} open=${slot.turn ? `${slot.turn.origin}${slot.turn.awaiting ? "/awaiting" : ""}` : "none"}`);
     }
     const work = event.type === "working_state_changed" ? event.state !== "idle"
       : event.type === "assistant_text_delta" || event.type === "thinking_text_delta" || event.type === "assistant" ||
