@@ -61,6 +61,8 @@ export interface DroidDependencies {
   settingsTimeoutMs?: number;
   /** Internal test override; bounded startup snapshots require no extra RPC. */
   usageReplayDelaysMs?: readonly number[];
+  /** How long a background turn may stay open after Droid reports idle without a completion. */
+  idleCloseMs?: number;
   snapshotStore?: SnapshotStore;
   version?: (launch: ProviderLaunch) => Promise<string | undefined>;
   /** 把 FACTORY_API_KEY 里的 keychain:/env:/file:/cmd: 引用解析成真实 key。 */
@@ -161,6 +163,8 @@ interface Turn {
   finishing?: boolean;
   /** Droid is idle but owes background work; no native turn has started yet. */
   awaiting?: boolean;
+  /** Pending close for a background turn that Droid has left idle without reporting its completion. */
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 interface Slot {
   id: string;
@@ -343,8 +347,24 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     slot.completedNativeTurns.add(nativeId);
     if (slot.completedNativeTurns.size > 256) slot.completedNativeTurns.delete(slot.completedNativeTurns.values().next().value!);
   }
+  // Droid ends every native turn with a completion and only then reports idle. A background turn still open
+  // when it goes idle therefore never gets a completion, and Paseo would keep showing the session as running.
+  function closeWhenStillIdle(slot: Slot, turn: Turn) {
+    clearTimeout(turn.idleTimer);
+    turn.idleTimer = setTimeout(() => {
+      turn.idleTimer = undefined;
+      void enqueue(slot, async () => {
+        if (slot.turn !== turn || turn.finishing || slot.closing || closed || slot.failed) return;
+        trace(slot, `idle without completion, closing ${turn.origin} native=${turn.nativeId ?? "-"}`);
+        await finishTurn(slot, turn, { state: "completed" });
+      });
+    }, deps.idleCloseMs ?? 3000);
+    turn.idleTimer.unref?.();
+  }
   async function finishTurn(slot: Slot, turn: Turn, outcome: TurnOutcome) {
     if (slot.turn !== turn) return;
+    clearTimeout(turn.idleTimer);
+    turn.idleTimer = undefined;
     turn.finishing = true;
     // SDK iterator cleanup must finish before the host is allowed to send again.
     await turn.streamDone;
@@ -413,6 +433,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       : event.type === "assistant_text_delta" || event.type === "thinking_text_delta" || event.type === "assistant" ||
         event.type === "tool_call" || event.type === "tool_call_delta";
     if (work && slot.turn?.awaiting) slot.turn.awaiting = false;
+    if (work && slot.turn?.idleTimer) { clearTimeout(slot.turn.idleTimer); slot.turn.idleTimer = undefined; }
     if (work && !slot.turn) {
       trace(slot, `work without an open turn: ${event.type}${event.type === "working_state_changed" ? ` state=${event.state}` : ""}`);
       beginTurn(slot, "background");
@@ -422,6 +443,8 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       // Nothing is owed any more and no wake-up came: do not leave Paseo spinning.
       await finishTurn(slot, slot.turn, { state: "completed" });
       return;
+    } else if (event.type === "working_state_changed" && event.state === "idle" && slot.turn?.origin === "background" && !slot.turn.finishing) {
+      closeWhenStillIdle(slot, slot.turn);
     }
     for (const value of slot.timeline.handle(event)) item(slot, value);
     scheduleTextFlush(slot);

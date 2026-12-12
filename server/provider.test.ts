@@ -223,6 +223,7 @@ interface SetupOptions {
   catalog?: (call: number, env: Readonly<Record<string, string>>, cwd?: string) => Promise<ModelInfo[]>;
   standardUsage?: StandardUsage;
   trace?: (line: string) => void;
+  idleCloseMs?: number;
 }
 
 async function setup(script: Script = successful, gates: SetupOptions = {}) {
@@ -308,6 +309,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     version: async () => gates.version ?? "0.249.0",
     standardUsage: async () => gates.standardUsage,
     ...(gates.trace ? { trace: gates.trace } : {}),
+    ...(gates.idleCloseMs === undefined ? {} : { idleCloseMs: gates.idleCloseMs }),
     limits: gates.limits,
     commandTimeoutMs: gates.commandTimeoutMs,
     compactionTimeoutMs: gates.compactionTimeoutMs,
@@ -2419,5 +2421,53 @@ test("turn trace names the event that opened a background turn without any open 
     h.natives[0].notify({ type: "assistant_text_delta", messageId: "stray", blockIndex: 0, textDelta: "late" });
     await h.waitFor("session.turn", (e) => e.state === "started");
     assert(lines.some((line) => /work without an open turn: assistant_text_delta/.test(line)));
+  } finally { await h.cleanup(); }
+});
+
+const stray = (native: FakeNative) => native.notify({ type: "assistant_text_delta", messageId: "stray", blockIndex: 0, textDelta: "late" });
+const idle = (native: FakeNative) => native.notify({ type: "droid_working_state_changed", newState: "idle" });
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+test("a background turn that Droid leaves idle without a completion is closed instead of spinning forever", async () => {
+  const lines: string[] = [];
+  const h = await setup(successful, { idleCloseMs: 20, trace: (line) => lines.push(line) });
+  try {
+    await h.open();
+    stray(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    idle(h.natives[0]);
+    const done = await h.waitFor("session.turn", (e) => e.state === "completed");
+    assert.equal(done.turnId, turnEvents(h)[0].turnId);
+    assert(lines.some((line) => /idle without completion, closing background/.test(line)));
+    assert.equal(h.terminalTurns().length, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("new work after an idle report keeps the background turn open until its completion arrives", async () => {
+  const h = await setup(successful, { idleCloseMs: 60 });
+  try {
+    await h.open();
+    stray(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    idle(h.natives[0]);
+    stray(h.natives[0]);
+    await pause(200);
+    assert.equal(h.terminalTurns().length, 0, "Work resumed, so the turn is not finished");
+    backgroundComplete(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "completed");
+    await pause(150);
+    assert.equal(h.terminalTurns().length, 1, "The completion finishes the turn once; the idle timer must not finish it again");
+  } finally { await h.cleanup(); }
+});
+
+test("an owed-work report keeps a running background turn open", async () => {
+  const h = await setup(successful, { idleCloseMs: 20 });
+  try {
+    await h.open();
+    stray(h.natives[0]);
+    await h.waitFor("session.turn", (e) => e.state === "started");
+    awaitBackgroundWork(h.natives[0]);
+    await pause(150);
+    assert.equal(h.terminalTurns().length, 0);
   } finally { await h.cleanup(); }
 });
