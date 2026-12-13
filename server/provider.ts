@@ -50,7 +50,7 @@ import {
   formatContext, readSessionLimits, type NativeCommand,
 } from "./commands";
 import {
-  listNativeSessions, nativeSessionIdOf, parseImportPersistence, readNativeHistory, sameDirectory, type NativeSessionsApi,
+  descendantSessionIds, listNativeSessions, nativeCwdOf, nativeSessionIdOf, parseImportPersistence, readNativeHistory, sameDirectory, type NativeSessionsApi,
 } from "./native-sessions";
 
 export const supported = ["prompt.message", "prompt.command", "prompt.image", "prompt.steer", "session.configure", "session.persistence", "session.subsession",
@@ -1246,14 +1246,22 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       case "session.unarchive": {
         const id = nativeSessionIdOf(input.persistence);
         const handle = await daemon();
+        const sessionsApi = handle.droid.sessions;
+        const apply = (target: string) => input.type === "session.archive"
+          ? sessionsApi.archive(target, { force: true })
+          : sessionsApi.unarchive(target);
         try {
-          await withDeadline(() => input.type === "session.archive"
-            ? handle.droid.sessions.archive(id, { force: true })
-            : handle.droid.sessions.unarchive(id), 30_000, "Droid did not answer in time.");
+          await withDeadline(() => apply(id), 30_000, "Droid did not answer in time.");
         } catch (error) { noteFailure(handle, error); throw error; }
+        // Droid archives one session at a time; the conversation's subagents follow it so none is
+        // left behind in Droid's list. The conversation itself already succeeded, so this is best effort.
+        await withDeadline(async () => {
+          const children = await descendantSessionIds(sessionsApi as unknown as NativeSessionsApi, id, nativeCwdOf(input.persistence));
+          for (let offset = 0; offset < children.length; offset += 8)
+            await Promise.all(children.slice(offset, offset + 8).map((child) => apply(child).catch(() => {})));
+        }, 60_000, "Droid did not finish with the subagent sessions in time.").catch(() => {});
         break;
-      }
-      case "session.revert": await revert(get(input.sessionId), input.token, input.scope); break;
+      }      case "session.revert": await revert(get(input.sessionId), input.token, input.scope); break;
       case "session.open": return open(input);
       case "session.prompt": return prompt(get(input.sessionId), input.prompt);
       case "session.permission": get(input.sessionId).permissions.respond(input.permissionId, input.response); return;

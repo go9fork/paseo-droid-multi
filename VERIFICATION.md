@@ -33,6 +33,7 @@ These were driven through Paseo's own client protocol against the running daemon
 - Rewind both, on a prompt sent from Paseo: the file and the timeline both went back.
 - Every Droid session left behind by a rewind was archived.
 - Archiving a workspace archived its Droid session, and undoing that archive unarchived it.
+- With a subagent started in the conversation, archiving the workspace archived the subagent's Droid session as well, and undoing the archive unarchived both.
 ## Not verified
 
 - The plugin installed in a running Paseo with this SDK version: loading, the settings page, and agents created from the Paseo app. The account settings page was last exercised in the desktop app on the previous release.

@@ -144,3 +144,42 @@ export async function readNativeHistory(
   // Insertion order is newest first, so the surplus is the oldest end of the history.
   return [...collected.values()].slice(0, maxMessages).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
 }
+
+/** The working directory a handle names, when it names one; v1, v2 and v3 handles all carry it. */
+export function nativeCwdOf(value: ProviderPersistence): string | undefined {
+  const parsed = z.object({ cwd: z.string().min(1) }).safeParse(value.data);
+  return parsed.success ? parsed.data.cwd : undefined;
+}
+
+/**
+ * Every session below `rootId`, archived or not, nearest first. Droid archives one session at a
+ * time, so a conversation's subagents must be named one by one to follow it.
+ */
+export async function descendantSessionIds(api: NativeSessionsApi, rootId: string, cwd: string | undefined): Promise<string[]> {
+  const children = new Map<string, string[]>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const result = await api.list({ limit: PAGE_LIMIT, includeArchived: true, ...(cwd ? { filter: { cwd } } : {}), ...(cursor ? { cursor } : {}) });
+    for (const summary of result.sessions ?? []) {
+      if (!summary.parentSessionId) continue;
+      const siblings = children.get(summary.parentSessionId) ?? [];
+      siblings.push(summary.id);
+      children.set(summary.parentSessionId, siblings);
+    }
+    const next = result.pagination?.nextCursor ?? undefined;
+    if (!next || next === cursor || result.pagination?.hasMore === false) break;
+    cursor = next;
+  }
+  const found: string[] = [];
+  const seen = new Set([rootId]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      found.push(child);
+      queue.push(child);
+    }
+  }
+  return found;
+}

@@ -3211,6 +3211,28 @@ test("archiving and unarchiving reach the Droid session named by the saved persi
   } finally { await h.cleanup(); }
 });
 
+test("archiving and unarchiving a conversation carry its subagent sessions along, and nothing else", async () => {
+  const child = "9c1e6e6a-70e2-4d7a-8d4f-5b6a7c8d9e11";
+  const grandchild = "9c1e6e6a-70e2-4d7a-8d4f-5b6a7c8d9e12";
+  const stranger = "9c1e6e6a-70e2-4d7a-8d4f-5b6a7c8d9e13";
+  const h = await setup(successful, { nativeSessions: [
+    { id: grandchild, cwd, parentSessionId: child },
+    { id: importId, cwd },
+    { id: stranger, cwd, parentSessionId: archivedId },
+    { id: child, cwd, parentSessionId: importId },
+  ] });
+  try {
+    const persistence = { version: 3, data: { nativeSessionId: importId, cwd } };
+    await h.connection.send({ type: "session.archive", requestId: "archive-tree", persistence });
+    await h.waitFor("request.completed", (event) => event.requestId === "archive-tree");
+    assert.deepEqual(h.archives, [importId, child, grandchild].map((id) => ({ id, force: true })));
+    assert.ok(h.listCalls.every((call) => call.filter?.cwd === cwd), "Only the conversation's own directory is searched");
+    await h.connection.send({ type: "session.unarchive", requestId: "unarchive-tree", persistence });
+    await h.waitFor("request.completed", (event) => event.requestId === "unarchive-tree");
+    assert.deepEqual(h.unarchives, [importId, child, grandchild]);
+  } finally { await h.cleanup(); }
+});
+
 test("the connection offers session listing, archiving and rewinding", async () => {
   const expected: Array<(typeof supported)[number]> = ["session.list", "session.archive", "session.unarchive",
     "session.revert.conversation", "session.revert.files", "session.revert.both"];
