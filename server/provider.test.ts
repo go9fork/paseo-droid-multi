@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -40,6 +40,24 @@ import type { Permissions } from "./permissions";
 import type { StandardUsage } from "./pools";
 
 type SteeringOptions = Pick<MessageOptions, "images" | "files">;
+interface RewindInfo {
+  availableFiles: Array<{ filePath: string; contentHash: string; size: number }>;
+  createdFiles: Array<{ filePath: string }>;
+  evictedFiles: Array<{ filePath: string; reason: string }>;
+}
+interface RewindParams {
+  messageId: string;
+  filesToRestore: RewindInfo["availableFiles"];
+  filesToDelete: RewindInfo["createdFiles"];
+  forkTitle: string;
+}
+interface RewindResult {
+  restoredCount: number;
+  deletedCount: number;
+  failedRestoreCount: number;
+  failedDeleteCount: number;
+  session: DroidSession;
+}
 const cwd = "/tmp/droid-provider-tests";
 const nativeId = "68c0cb90-4209-49e2-a7e7-f1d4fc1e49fb";
 
@@ -102,6 +120,18 @@ class FakeNative {
   async compact(params?: CompactSessionRequestParams) {
     if (this.compactHandler) return this.compactHandler(this, params);
     return { removedCount: 2 };
+  }
+  rewindInfoHandler?: (native: FakeNative, messageId: string) => Promise<RewindInfo>;
+  rewindHandler?: (native: FakeNative, params: RewindParams) => Promise<RewindResult>;
+  /** Another fake session with the same behavior, standing in for a native session Droid forks off. */
+  fork(): FakeNative {
+    return new FakeNative(this.options, this.script, this.context, this.afterSubscribe);
+  }
+  async getRewindInfo(params: { messageId: string }): Promise<RewindInfo> {
+    return this.rewindInfoHandler!(this, params.messageId);
+  }
+  async rewind(params: RewindParams): Promise<RewindResult> {
+    return this.rewindHandler!(this, params);
   }
   onNotification(callback: (notification: Record<string, unknown>) => void) {
     this.notifications.add(callback);
@@ -231,6 +261,13 @@ interface SetupOptions {
   childHistoryFails?: boolean;
   /** Subagents that have no live worker, so observing them yields nothing. */
   finishedChildren?: readonly string[];
+  /** Sessions `sessions.list` reports, newest first; the plugin filters archived and subagent ones out. */
+  nativeSessions?: Array<{ id: string; title?: string; messageCount?: number; modifiedTime?: Date; cwd?: string; parentSessionId?: string; archivedTime?: Date }>;
+  /** Native transcripts by session id, newest first as Droid lists them. */
+  nativeHistory?: Record<string, unknown[]>;
+  rewindInfo?: RewindInfo;
+  /** Files the fake rewind reports it could not touch. */
+  rewindFailures?: { restored: number; deleted: number };
 }
 
 async function setup(script: Script = successful, gates: SetupOptions = {}) {
@@ -247,6 +284,13 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
   const sends = new Map<string, Promise<void>>();
   const childListeners = new Map<string, Set<(notification: Record<string, unknown>) => void>>();
   const detachedChildren: string[] = [];
+  const histories = new Map<string, unknown[]>(Object.entries(gates.nativeHistory ?? {}));
+  const listCalls: Array<{ limit?: number; cursor?: string; filter?: { cwd?: string } }> = [];
+  const getMessagesCalls: Array<{ id: string; limit?: number; cursor?: string }> = [];
+  const archives: Array<{ id: string; force?: boolean }> = [];
+  const unarchives: string[] = [];
+  const rewindInfoCalls: Array<{ sessionId: string; messageId: string }> = [];
+  const rewindCalls: Array<{ sessionId: string; params: RewindParams }> = [];
   const OWNER_PID = 1000;
   let nextPid = 2000;
   function track(native: FakeNative) {
@@ -256,6 +300,22 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
       steerCalls.push({ text, options });
       steerStarted.resolve();
       await gates.steer?.(text, options);
+    };
+    native.rewindInfoHandler = async (source, messageId) => {
+      rewindInfoCalls.push({ sessionId: source.id, messageId });
+      return gates.rewindInfo ?? { availableFiles: [], createdFiles: [], evictedFiles: [] };
+    };
+    native.rewindHandler = async (source, params) => {
+      rewindCalls.push({ sessionId: source.id, params });
+      // Droid forks the conversation into a new session that stops before the target prompt.
+      const fork = source.fork();
+      fork.id = randomUUID();
+      histories.set(fork.id, []);
+      return {
+        restoredCount: params.filesToRestore.length, deletedCount: params.filesToDelete.length,
+        failedRestoreCount: gates.rewindFailures?.restored ?? 0, failedDeleteCount: gates.rewindFailures?.deleted ?? 0,
+        session: track(fork),
+      };
     };
     natives.push(native);
     return native as unknown as DroidSession;
@@ -303,9 +363,30 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
             async detach() { detachedChildren.push(id); childListeners.get(id)?.clear(); },
           };
         },
-        async getMessages(id: string) {
+        async getMessages(id: string, options?: { limit?: number; cursor?: string }) {
+          getMessagesCalls.push({ id, ...options });
           if (gates.childHistoryFails) throw new Error("no such session");
-          return gates.childHistory?.[id] ?? [];
+          const rows = histories.get(id) ?? gates.childHistory?.[id] ?? [];
+          if (!options) return rows;
+          const oldest = options.cursor === undefined ? 0 : rows.findIndex((row) => (row as { id?: string }).id === options.cursor) + 1;
+          return options.limit === undefined ? rows.slice(oldest) : rows.slice(oldest, oldest + options.limit);
+        },
+        async list(options?: { limit?: number; cursor?: string; filter?: { cwd?: string } }) {
+          listCalls.push(options ?? {});
+          const rows = gates.nativeSessions ?? [];
+          const start = options?.cursor === undefined ? 0 : rows.findIndex((row) => row.id === options.cursor) + 1;
+          const page = rows.slice(start, start + (options?.limit ?? rows.length));
+          const last = page[page.length - 1];
+          const hasMore = last !== undefined && rows.indexOf(last) < rows.length - 1;
+          return { sessions: page, pagination: { nextCursor: hasMore ? last.id : null, hasMore } };
+        },
+        async archive(id: string, options?: { force?: boolean }) {
+          archives.push({ id, force: options?.force });
+          return { success: true, archivedAt: new Date() };
+        },
+        async unarchive(id: string) {
+          unarchives.push(id);
+          return { success: true };
         },
         getContextBreakdown: gates.contextBreakdown ?? (async () => ({
           modelId: "test-model", modelDisplayName: "Test model", contextBudget: 128000, usedTokens: 1000, freeTokens: 127000,
@@ -426,7 +507,8 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     for (let attempt = 0; attempt < 100 && !childListeners.get(id)?.size; attempt++) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.ok(childListeners.get(id)?.size, "The child session was never observed");
   }
-  return { connection, events, waitFor, notifyChild, childObserved, detachedChildren, config, open, prompt, sendPrompt, sent, rejectedSteer, terminalTurns, cleanup, daemons, pool, natives, resumed, snapshotStore, createStarted, modelsStarted, steerCalls, steerStarted, catalogCalls: () => catalogCalls };
+  return { connection, events, waitFor, notifyChild, childObserved, detachedChildren, config, open, prompt, sendPrompt, sent, rejectedSteer, terminalTurns, cleanup, daemons, pool, natives, resumed, snapshotStore, createStarted, modelsStarted, steerCalls, steerStarted, catalogCalls: () => catalogCalls,
+    listCalls, getMessagesCalls, archives, unarchives, rewindInfoCalls, rewindCalls };
 }
 
 function catalogModel(tokenMultiplier: number, id = "test-model"): ModelInfo {
@@ -2825,5 +2907,302 @@ test("closing the parent stops following its subagents", async () => {
     h.notifyChild(childId, { type: "assistant_text_delta", messageId: "late", blockIndex: 0, textDelta: "late" });
     await pause(80);
     assert.equal(childRows(h).length, rows);
+  } finally { await h.cleanup(); }
+});
+const importId = "9c1e6e6a-70e2-4d7a-8d4f-5b6a7c8d9e01";
+const archivedId = "9c1e6e6a-70e2-4d7a-8d4f-5b6a7c8d9e02";
+const elsewhereId = "9c1e6e6a-70e2-4d7a-8d4f-5b6a7c8d9e03";
+
+function rowsOf(h: Awaited<ReturnType<typeof setup>>, sessionId = "session") {
+  return h.events.flatMap((event) => event.type === "timeline.item" && event.sessionId === sessionId ? [event.item] : []);
+}
+
+/** Waits for the turn a prompt started, so a turn that completed before that row cannot satisfy the wait. */
+async function completedTurn(h: Awaited<ReturnType<typeof setup>>, clientMessageId: string, sessionId = "session") {
+  const row = await h.waitFor("timeline.item", (event) => event.sessionId === sessionId &&
+    event.item.type === "user_message" && event.item.clientMessageId === clientMessageId);
+  return h.waitFor("session.turn", (event) => event.sessionId === sessionId && event.state === "completed", h.events.indexOf(row));
+}
+
+/** The rewind token of the last published version of a prompt row. */
+function rewindToken(h: Awaited<ReturnType<typeof setup>>, clientMessageId: string, sessionId = "session") {
+  const rows = h.events.flatMap((event) => event.type === "timeline.item" && event.sessionId === sessionId &&
+    event.item.type === "user_message" && event.item.clientMessageId === clientMessageId ? [event.item] : []);
+  const token = rows[rows.length - 1]?.revertToken as { messageId: string } | undefined;
+  assert.ok(token, `The prompt row for ${clientMessageId} carries no rewind token`);
+  return token;
+}
+
+function nativeOf(persistence: ProviderPersistence): string {
+  return (persistence.data as { nativeSessionId: string }).nativeSessionId;
+}
+
+test("session listing publishes imported Droid sessions with v3 handles and hides subagent, archived and other-project rows", async () => {
+  const h = await setup(successful, { nativeSessions: [
+    { id: importId, title: "Write the report", messageCount: 4, modifiedTime: new Date("2026-10-18T10:00:00Z"), cwd },
+    { id: archivedId, title: "Archived work", modifiedTime: new Date("2026-10-19T10:00:00Z"), cwd, archivedTime: new Date("2026-10-19T11:00:00Z") },
+    { id: childId, title: "A subagent", modifiedTime: new Date("2026-10-20T10:00:00Z"), cwd, parentSessionId: nativeId },
+    { id: elsewhereId, title: "Other project", modifiedTime: new Date("2026-10-21T10:00:00Z"), cwd: "/tmp/droid-provider-elsewhere" },
+  ] });
+  try {
+    await h.connection.send({ type: "sessions", requestId: "list-1", cwd });
+    const listed = await h.waitFor("sessions", (event) => event.requestId === "list-1");
+    assert.deepEqual(listed.sessions, [{
+      persistence: { version: 3, data: { nativeSessionId: importId, cwd } },
+      cwd, title: "Write the report", description: "4 messages", updatedAt: "2026-10-18T10:00:00.000Z",
+    }]);
+    assert.equal(h.events.filter((event) => event.type === "request.completed" && event.requestId === "list-1").length, 0,
+      "The sessions event is the whole answer, so no request.completed may follow it");
+    assert.equal(h.listCalls.length, 1);
+
+    const before = h.events.length;
+    await h.connection.send({ type: "sessions", requestId: "list-2", cwd, query: "write" });
+    const filtered = await h.waitFor("sessions", (event) => event.requestId === "list-2", before);
+    assert.deepEqual(filtered.sessions.map((row) => row.persistence.data), [{ nativeSessionId: importId, cwd }]);
+  } finally { await h.cleanup(); }
+});
+
+test("an import handle that names the working directory through a symlink still opens", async () => {
+  const links = await mkdtemp(join(tmpdir(), "droid-import-link-"));
+  const link = join(links, "project");
+  await mkdir(cwd, { recursive: true });
+  await symlink(cwd, link);
+  const h = await setup(successful, { nativeHistory: { [importId]: [] } });
+  try {
+    await h.open("linked", { version: 3, data: { nativeSessionId: importId, cwd: link } });
+    assert.deepEqual(h.resumed, [importId]);
+    await h.connection.send({ type: "session.open", requestId: "open:elsewhere", sessionId: "elsewhere", config: h.config,
+      persistence: { version: 3, data: { nativeSessionId: importId, cwd: links } }, history: "replay" });
+    const failed = await h.waitFor("request.failed", (event) => event.requestId === "open:elsewhere");
+    assert.match(failed.error.message, /original Droid working directory/);
+    assert.deepEqual(h.resumed, [importId], "A different directory never reaches Droid");
+  } finally {
+    await h.cleanup();
+    await rm(links, { recursive: true, force: true });
+  }
+});
+
+test("a Droid session Paseo already holds is listed with the handle Paseo stored, so Paseo does not offer it twice", async () => {
+  const gates: SetupOptions = { nativeSessions: [] };
+  const h = await setup(successful, gates);
+  try {
+    await h.open();
+    await h.prompt("first");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    const saved = await h.waitFor("session.persistence");
+    gates.nativeSessions!.push(
+      { id: nativeOf(saved.persistence), title: "Held", modifiedTime: new Date("2026-10-20T10:00:00Z"), cwd },
+      { id: importId, title: "Fresh", modifiedTime: new Date("2026-10-18T10:00:00Z"), cwd },
+    );
+    await h.connection.send({ type: "sessions", requestId: "list-held", cwd });
+    const listed = await h.waitFor("sessions", (event) => event.requestId === "list-held");
+    assert.deepEqual(listed.sessions.map((row) => row.persistence), [saved.persistence, { version: 3, data: { nativeSessionId: importId, cwd } }]);
+  } finally { await h.cleanup(); }
+});
+
+test("opening a v3 import handle resumes the Droid session and replays its own history as a normal snapshot", async () => {
+  const history = [
+    stored("import-answer", 3, "assistant", [{ type: "text", text: "Forty two." }]),
+    stored("import-prompt", 2, "user", [{ type: "text", text: "What is the answer" }]),
+    stored("import-context", 1, "user", [{ type: "text", text: "context" }], { visibility: "llm_only" }),
+    stored("import-system", 0, "system", [{ type: "text", text: "system prompt" }]),
+  ];
+  const h = await setup(successful, { nativeHistory: { [importId]: history } });
+  try {
+    await h.open("imported", { version: 3, data: { nativeSessionId: importId, cwd } });
+    assert.deepEqual(h.resumed, [importId]);
+    const opened = h.events.find((event) => event.type === "session.opened" && event.sessionId === "imported");
+    assert.ok(opened?.type === "session.opened");
+    assert.equal(opened.persistence?.version, 2, "A replayed import is saved as an ordinary snapshot handle");
+    const replayed = rowsOf(h, "imported");
+    assert.deepEqual(replayed.map((row) => row.id), ["droid:user:import-prompt", "droid:assistant_message:import-answer:0"]);
+    assert.deepEqual((replayed[0] as { revertToken?: unknown }).revertToken, { messageId: "import-prompt" });
+    assert.equal((replayed[1] as { text?: string }).text, "Forty two.");
+    assert.equal(h.getMessagesCalls.filter((call) => call.id === importId).length, 1, "Droid returned the whole history in one page");
+
+    await h.connection.send({ type: "session.close", requestId: "close-imported", sessionId: "imported" });
+    await h.waitFor("session.closed", (event) => event.sessionId === "imported");
+    const calls = h.getMessagesCalls.length;
+    await h.open("replayed", opened.persistence);
+    assert.deepEqual(rowsOf(h, "replayed"), replayed, "The saved snapshot replays the same rows");
+    assert.equal(h.getMessagesCalls.length, calls, "A saved snapshot never reads Droid's history again");
+    assert.deepEqual(h.resumed, [importId, importId]);
+  } finally { await h.cleanup(); }
+});
+
+test("a finished foreground turn records the native message id that rewinds it", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    await h.prompt("first");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    const token = rewindToken(h, "first");
+    assert.deepEqual(token, { messageId: h.natives[0].nativeTurnIds[0] });
+    assert.equal(h.events.filter((event) => event.type === "timeline.item" && event.item.id === "paseo:user:first").length, 2,
+      "The row is republished once with its rewind token");
+    const saved = await h.waitFor("session.persistence");
+    const items = (await h.snapshotStore.load(saved.persistence)).items;
+    assert.deepEqual((items[0] as { revertToken?: unknown }).revertToken, { messageId: h.natives[0].nativeTurnIds[0] });
+  } finally { await h.cleanup(); }
+});
+
+test("rewinding the conversation drops the prompt and everything after it from the session that is reopened", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    await h.prompt("first");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    await h.prompt("second");
+    await completedTurn(h, "second");
+    const token = rewindToken(h, "second");
+    assert.equal(token.messageId, h.natives[0].nativeTurnIds[1]);
+    assert.equal(h.rewindCalls.length, 0);
+
+    const before = h.events.length;
+    await h.connection.send({ type: "session.revert", requestId: "revert-1", sessionId: "session", token, scope: "conversation" });
+    const completed = await h.waitFor("request.completed", (event) => event.requestId === "revert-1");
+    assert.deepEqual(h.rewindCalls.map((call) => call.params), [{ messageId: token.messageId, filesToRestore: [], filesToDelete: [], forkTitle: "Paseo rewind" }]);
+    assert.equal(h.rewindInfoCalls.length, 0, "Rewinding only the conversation asks Droid about no files");
+
+    const fork = h.natives[1];
+    assert.notEqual(fork.id, nativeId);
+    const persisted = h.events.slice(before).find((event) => event.type === "session.persistence");
+    assert.ok(persisted?.type === "session.persistence");
+    assert.equal(nativeOf(persisted.persistence), fork.id);
+    assert.ok(h.events.indexOf(persisted) < h.events.indexOf(completed), "The replacement snapshot must reach Paseo before the request completes");
+    assert.ok(h.natives[0].closeCalls > 0, "The session that was rewound is closed");
+    assert.deepEqual(h.archives, [{ id: nativeId, force: true }]);
+
+    await h.prompt("third");
+    await completedTurn(h, "third");
+    assert.equal(h.natives[0].streamCalls, 2, "The original session is not prompted again");
+    assert.equal(fork.streamCalls, 1, "The next prompt runs on the rewound session");
+
+    const saved = h.events.findLast((event) => event.type === "session.persistence");
+    assert.ok(saved?.type === "session.persistence");
+    await h.connection.send({ type: "session.close", requestId: "close-rewound", sessionId: "session" });
+    await h.waitFor("session.closed", (event) => event.sessionId === "session");
+    await h.open("reopened", saved.persistence);
+    assert.deepEqual(rowsOf(h, "reopened").map((row) => row.id), [
+      "paseo:user:first", "droid:assistant_message:answer:first:0",
+      "paseo:user:third", "droid:assistant_message:answer:third:0",
+    ], "The rewound prompt and everything after it are gone from the reopened session");
+  } finally { await h.cleanup(); }
+});
+
+test("rewinding both the conversation and the files passes Droid's file lists through and warns about the files it could not touch", async () => {
+  const availableFiles = [{ filePath: `${cwd}/app.ts`, contentHash: "hash-app", size: 12 }];
+  const createdFiles = [{ filePath: `${cwd}/new.ts` }];
+  const h = await setup(successful, { rewindInfo: { availableFiles, createdFiles, evictedFiles: [] }, rewindFailures: { restored: 1, deleted: 2 } });
+  try {
+    await h.open();
+    await h.prompt("first");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    const token = rewindToken(h, "first");
+    await h.connection.send({ type: "session.revert", requestId: "revert-both", sessionId: "session", token, scope: "both" });
+    await h.waitFor("request.completed", (event) => event.requestId === "revert-both");
+    assert.deepEqual(h.rewindInfoCalls, [{ sessionId: nativeId, messageId: token.messageId }]);
+    assert.deepEqual(h.rewindCalls.map((call) => call.params.filesToRestore), [availableFiles]);
+    assert.deepEqual(h.rewindCalls.map((call) => call.params.filesToDelete), [createdFiles]);
+    const notice = h.events.find((event) => event.type === "session.notice" && event.notice.id.startsWith("droid-rewind-files:"));
+    assert.ok(notice?.type === "session.notice");
+    assert.equal(notice.notice.severity, "warning");
+    assert.equal(notice.notice.id, `droid-rewind-files:${token.messageId}`);
+    assert.match(notice.notice.description ?? "", /1 file\(s\) could not be restored and 2 could not be deleted/);
+    const persisted = h.events.find((event) => event.type === "session.persistence" && nativeOf(event.persistence) === h.natives[1].id);
+    assert.ok(persisted, "Rewinding both scopes also publishes the replacement conversation");
+  } finally { await h.cleanup(); }
+});
+
+test("rewinding only the files restores them, closes the rewound session and leaves the timeline untouched", async () => {
+  const availableFiles = [{ filePath: `${cwd}/app.ts`, contentHash: "hash-app", size: 12 }];
+  const createdFiles = [{ filePath: `${cwd}/new.ts` }];
+  const h = await setup(successful, { rewindInfo: { availableFiles, createdFiles, evictedFiles: [] } });
+  try {
+    await h.open();
+    await h.prompt("first");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    const token = rewindToken(h, "first");
+    const rows = rowsOf(h);
+    const persisted = h.events.filter((event) => event.type === "session.persistence").length;
+    await h.connection.send({ type: "session.revert", requestId: "revert-files", sessionId: "session", token, scope: "files" });
+    await h.waitFor("request.completed", (event) => event.requestId === "revert-files");
+    assert.deepEqual(h.rewindCalls.map((call) => call.params.filesToRestore), [availableFiles]);
+    assert.deepEqual(h.rewindCalls.map((call) => call.params.filesToDelete), [createdFiles]);
+    assert.deepEqual(rowsOf(h), rows, "Restoring files publishes no timeline change");
+    assert.equal(h.events.filter((event) => event.type === "session.persistence").length, persisted, "Restoring files needs no new snapshot");
+    const fork = h.natives[1];
+    assert.ok(fork.closeCalls > 0, "The rewound session has nothing to keep");
+    assert.ok(h.archives.some((call) => call.id === fork.id && call.force === true));
+    assert.equal(h.natives[0].closeCalls, 0, "The open session keeps running");
+
+    await h.prompt("second");
+    await completedTurn(h, "second");
+    assert.equal(h.natives[0].streamCalls, 2, "The session continues on the original native session");
+  } finally { await h.cleanup(); }
+});
+
+test("rewinding is refused while a turn is running, without asking Droid to rewind anything", async () => {
+  const turn = heldTurn();
+  const h = await setup(turn.script);
+  try {
+    await h.open();
+    await h.prompt("first");
+    await turn.started.promise;
+    const row = await h.waitFor("timeline.item", (event) => event.item.type === "user_message" && event.item.clientMessageId === "first" && event.item.revertToken !== undefined);
+    await h.connection.send({ type: "session.revert", requestId: "revert-busy", sessionId: "session", token: row.item.revertToken!, scope: "both" });
+    const refused = await h.waitFor("request.failed", (event) => event.requestId === "revert-busy");
+    assert.match(refused.error.message, /Stop the running Droid turn before rewinding/);
+    assert.equal(h.rewindCalls.length, 0);
+    assert.equal(h.rewindInfoCalls.length, 0);
+  } finally { turn.release.resolve(); await h.cleanup(); }
+});
+
+test("a rewind token from an unknown message is refused without touching the native session", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    await h.prompt("first");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    await h.connection.send({ type: "session.revert", requestId: "revert-unknown", sessionId: "session", token: { messageId: "9e000000-0000-4000-8000-000000000000" }, scope: "conversation" });
+    const refused = await h.waitFor("request.failed", (event) => event.requestId === "revert-unknown");
+    assert.match(refused.error.message, /not in the saved Droid timeline/);
+    await h.connection.send({ type: "session.revert", requestId: "revert-malformed", sessionId: "session", token: "not-a-token", scope: "conversation" });
+    const malformed = await h.waitFor("request.failed", (event) => event.requestId === "revert-malformed");
+    assert.match(malformed.error.message, /cannot be rewound/);
+    assert.equal(h.rewindCalls.length, 0);
+    assert.equal(h.archives.length, 0);
+  } finally { await h.cleanup(); }
+});
+
+test("archiving and unarchiving reach the Droid session named by the saved persistence", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    await h.prompt("first");
+    const saved = await h.waitFor("session.persistence");
+    assert.equal(saved.persistence.version, 2);
+    await h.connection.send({ type: "session.archive", requestId: "archive-1", persistence: saved.persistence });
+    await h.waitFor("request.completed", (event) => event.requestId === "archive-1");
+    assert.deepEqual(h.archives, [{ id: nativeId, force: true }]);
+    await h.connection.send({ type: "session.unarchive", requestId: "unarchive-1", persistence: saved.persistence });
+    await h.waitFor("request.completed", (event) => event.requestId === "unarchive-1");
+    assert.deepEqual(h.unarchives, [nativeId]);
+    await h.connection.send({ type: "session.archive", requestId: "archive-import", persistence: { version: 3, data: { nativeSessionId: importId, cwd } } });
+    await h.waitFor("request.completed", (event) => event.requestId === "archive-import");
+    assert.deepEqual(h.archives[1], { id: importId, force: true }, "A session Paseo never opened is archived by its import handle");
+  } finally { await h.cleanup(); }
+});
+
+test("the connection offers session listing, archiving and rewinding", async () => {
+  const expected: Array<(typeof supported)[number]> = ["session.list", "session.archive", "session.unarchive",
+    "session.revert.conversation", "session.revert.files", "session.revert.both"];
+  for (const capability of expected) assert.ok(supported.includes(capability), `${capability} must be supported`);
+  const h = await setup();
+  try {
+    await h.open();
+    const opened = h.events.find((event) => event.type === "session.opened" && event.sessionId === "session");
+    assert.ok(opened?.type === "session.opened");
+    for (const capability of expected) assert.ok(opened.capabilities.includes(capability));
   } finally { await h.cleanup(); }
 });

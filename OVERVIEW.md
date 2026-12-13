@@ -27,7 +27,18 @@ Slash commands, including `/compact`, `/context`, and `/limits`, are available f
 - Slash commands, native custom commands, and user-invocable skills.
 - Steering during a turn, including images and documents, with up to 20 attachments per message.
 - Timeline persistence with resume, close, and compaction.
+- Importing existing Droid sessions of the account in the current working directory.
+- Rewinding a user message with conversation only, files only, or both.
+- Archive sync with Droid's native sessions.
 - Multiple Droid accounts, each an independent provider.
+
+## Import, rewind, and archive
+
+**Import session** lists the Droid sessions the selected account itself created in the current working directory; child agent sessions and archived sessions are not listed, and one account cannot see or continue another account's sessions because Droid keeps sessions per API key account. The plugin reads the complete history from Droid once and shows it as the timeline, which its own snapshot then owns; a very long session imports at most its most recent 5000 messages. Sessions already open as Paseo agents are not offered again; once such an agent is deleted, its session is offered again and reopens with the timeline Paseo saved.
+
+Rewinding a user message forks a new Droid session from just before that message and archives the original, so the plugin continues in the new session. Conversation only leaves files alone. Conversation and files, and files only, restore files to their state before that message; files only works through a temporary fork that is archived immediately. A partial restore shows a warning. A turn must be stopped first. A steering message sent during a turn may not be available as a rewind point, slash commands cannot be rewind points, and file snapshots Droid has already cleaned up cannot be restored.
+
+Archiving or unarchiving an agent in Paseo also archives or unarchives its native Droid session; archiving only hides the session from Droid's list.
 
 ## Data and permissions
 
@@ -39,4 +50,4 @@ The plugin runs unsandboxed in the Paseo daemon, like any plugin, and can read l
 
 ## Limitations
 
-Importing existing Droid conversations, Mission/child sessions, and fork or rewind are not implemented. Retracting an assistant message clears the plugin's saved text but cannot remove text Paseo has already rendered. Attachment thumbnails are not reconstructed after a reload. Advanced SDK plan actions are limited to the choices the plugin handles.
+Mission sessions are not supported; Droid child agents appear as child sessions of the conversation that started them. Retracting an assistant message clears the plugin's saved text but cannot remove text Paseo has already rendered. Attachment thumbnails are not reconstructed after a reload. Advanced SDK plan actions are limited to the choices the plugin handles.

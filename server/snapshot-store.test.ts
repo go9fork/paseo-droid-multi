@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderPersistence, ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
@@ -99,5 +99,24 @@ test("1,000 and 10,000-row histories keep a sub-2-KiB reference and replay compl
       assert.equal(restored.items.length, count);
       assert.deepEqual(restored.items, [...items.values()]);
     }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("handles name the newest head of each Droid session and skip damaged heads", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "droid-snapshot-handles-"));
+  try {
+    const store = new FileSnapshotStore(directory);
+    assert.deepEqual(await store.handles(), new Map(), "No snapshots yet means no handles");
+    const otherId = "22222222-2222-4222-8222-222222222222";
+    const builder = new TimelinePersistence();
+    const items = new Map<string, ProviderTimelineItem>([["user", { type: "user_message", id: "user", text: "Prompt" }]]);
+    const older = await store.save(builder.build(nativeId, cwd, items));
+    const other = await store.save(builder.build(otherId, cwd, items));
+    const newer = await store.save(builder.build(nativeId, cwd, items));
+    const past = new Date("2026-01-01T00:00:00Z");
+    await utimes(join(directory, "heads", `${reference(older).snapshotKey}.json`), past, past);
+    await writeFile(join(directory, "heads", `${"f".repeat(64)}.json`), "not json");
+    const handles = await new FileSnapshotStore(directory).handles();
+    assert.deepEqual(handles, new Map([[nativeId, newer], [otherId, other]]));
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

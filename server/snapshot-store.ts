@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { snapshotDirectory } from "./accounts";
@@ -19,6 +19,7 @@ export type TimelineSnapshot = z.infer<typeof legacySchema>;
 export interface SnapshotStore {
   load(value: ProviderPersistence): Promise<TimelineSnapshot>;
   save(value: ProviderPersistence, previous?: ProviderPersistence): Promise<ProviderPersistence>;
+  handles?(): Promise<Map<string, ProviderPersistence>>;
 }
 
 function digest(text: string): string { return createHash("sha256").update(text).digest("hex"); }
@@ -86,6 +87,30 @@ export class FileSnapshotStore implements SnapshotStore {
     const snapshotKey = old?.snapshotKey ?? digest(randomUUID());
     await this.atomicWrite("heads", snapshotKey, JSON.stringify({ version: 2, ...identity, manifestKey }));
     return { version: 2, data: { ...identity, snapshotKey } };
+  }
+
+  /**
+   * The newest saved handle of every Droid session, keyed by its native id. Paseo recognizes a
+   * session it already holds only by the exact handle it stored, which is this one.
+   */
+  async handles(): Promise<Map<string, ProviderPersistence>> {
+    const directory = join(this.directory, "heads");
+    let names: string[];
+    try { names = await readdir(directory); } catch { return new Map(); }
+    const newest = new Map<string, { at: number; persistence: ProviderPersistence }>();
+    await Promise.all(names.filter((name) => /^[a-f0-9]{64}\.json$/.test(name)).map(async (name) => {
+      try {
+        const path = join(directory, name);
+        const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+        const head = headSchema.parse(JSON.parse(text));
+        const previous = newest.get(head.nativeSessionId);
+        if (previous && previous.at >= info.mtimeMs) return;
+        newest.set(head.nativeSessionId, { at: info.mtimeMs, persistence: {
+          version: 2, data: { nativeSessionId: head.nativeSessionId, cwd: head.cwd, snapshotKey: name.slice(0, -".json".length) },
+        } });
+      } catch { /* A damaged head only loses the match; the session is still listed. */ }
+    }));
+    return new Map([...newest].map(([id, entry]) => [id, entry.persistence]));
   }
 
   private validateRows(snapshot: TimelineSnapshot): TimelineSnapshot {

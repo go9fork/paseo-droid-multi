@@ -29,6 +29,7 @@ import {
   type ProviderUsage,
   type ProviderCommand,
   type ProviderConfigChanges,
+  type ProviderSessionSummary,
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
 import { DaemonPool, FileDaemonRecordStore, type DaemonHandle, type DaemonSpec } from "./daemon";
@@ -48,8 +49,13 @@ import {
   presentCommands, selectedCommand, supportsCommands, builtinCommands,
   formatContext, readSessionLimits, type NativeCommand,
 } from "./commands";
+import {
+  listNativeSessions, nativeSessionIdOf, parseImportPersistence, readNativeHistory, sameDirectory, type NativeSessionsApi,
+} from "./native-sessions";
 
-export const supported = ["prompt.message", "prompt.command", "prompt.image", "prompt.steer", "session.configure", "session.persistence", "session.subsession", "permission", "permission.tool_policy"] as const;
+export const supported = ["prompt.message", "prompt.command", "prompt.image", "prompt.steer", "session.configure", "session.persistence", "session.subsession",
+  "session.list", "session.archive", "session.unarchive", "session.revert.conversation", "session.revert.files", "session.revert.both",
+  "permission", "permission.tool_policy"] as const;
 const optionsSchema = z.object({
   disableBuiltinSkills: z.boolean().optional(),
   disabledToolIds: z.array(z.string()).optional(),
@@ -86,6 +92,7 @@ export interface DroidDependencies {
 }
 const defaults: DroidDependencies = {};
 const COMPACTION_TIMEOUT_MS = 300_000;
+const COMPACTION_SAVE_FAILED = "Droid completed compaction, but the new session state could not be saved. Keep this session open and restore snapshot storage before retrying or reloading.";
 
 export function createDroidProvider(deps: DroidDependencies = defaults, account: DroidAccount): ProviderRegistration {
   // Paseo evaluates the cache key several times per catalog read, so the billing API must not be hit each time.
@@ -159,6 +166,8 @@ interface Turn {
   id: string;
   origin: "foreground" | "background";
   nativeId?: string;
+  /** The visible prompt row of a foreground turn; it becomes rewindable once Droid names the native message. */
+  userItemId?: string;
   streamDone?: Promise<void>;
   releaseStream?: () => void;
   finished: Promise<void>;
@@ -196,6 +205,8 @@ interface Slot {
   task?: Promise<void>;
   busy: boolean;
   interrupting: boolean;
+  /** A rewind replaces the native session, so no prompt may start on the session being replaced. */
+  reverting?: boolean;
   activeTurnId?: string;
   turnInput?: AbortController;
   steerWork: Promise<void>;
@@ -227,6 +238,9 @@ interface Slot {
   backgroundProcesses?: number;
   nextNativeTurnId?: string;
   completedNativeTurns: Set<string>;
+  /** Steering rows Droid has not answered with a native user message yet, and the native messages that arrived first. */
+  pendingSteers: Array<{ itemId: string; text: string }>;
+  recentNativeUsers: Array<{ id: string; text: string }>;
   eventWork: Promise<void>;
   saveWork: Promise<void>;
   lastPersistence?: ProviderPersistence;
@@ -269,6 +283,18 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (slot.items.get(value.id) !== value) slot.itemRevision++;
     slot.items.set(value.id, value);
     emit({ type: "timeline.item", sessionId: slot.id, item: value });
+  }
+  /** Paseo rewinds by the token it collected from a row, so only rows with a native message id can carry one. */
+  function attachRevertToken(slot: Slot, itemId: string | undefined, messageId: string) {
+    if (!itemId) return;
+    const existing = slot.items.get(itemId);
+    if (existing?.type !== "user_message" || existing.revertToken !== undefined) return;
+    item(slot, { ...existing, revertToken: { messageId } });
+  }
+  /** Rewind needs a bounded list of unmatched texts; older entries are no longer worth a token. */
+  function remember<T>(list: T[], value: T) {
+    list.push(value);
+    if (list.length > 16) list.shift();
   }
   function cancelTextFlush(slot: Slot) {
     if (slot.textFlushTimer) clearTimeout(slot.textFlushTimer);
@@ -407,7 +433,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       emit({ type: "session.ready", sessionId: child.id });
     }
   }
-  async function save(slot: Slot, publish = true, required = false): Promise<ProviderPersistence | undefined> {
+  async function save(slot: Slot, publish = true, required = false, requiredMessage = COMPACTION_SAVE_FAILED): Promise<ProviderPersistence | undefined> {
     if (!slot.native || !slot.config.persist) return;
     const revision = slot.itemRevision;
     if (slot.savedRevision === revision && slot.savedNativeId === slot.native.id) return slot.lastPersistence;
@@ -437,7 +463,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     });
     slot.saveWork = work;
     await work;
-    if (required && failed) throw new Error("Droid completed compaction, but the new session state could not be saved. Keep this session open and restore snapshot storage before retrying or reloading.");
+    if (required && failed) throw new Error(requiredMessage);
     return slot.lastPersistence;
   }
 
@@ -556,14 +582,30 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (update.type === "child-available") { await openChild(slot, update); return; }
     if (update.type === "child-settled") { settleChild(slot, update); return; }
     const event = update.message;
+    let namedTurn = false;
     if (event.type === "user" && event.message.content.some((block) => block.type === "text")) {
       if (slot.turn?.awaiting) {
         // The message that wakes the session names the native turn that follows.
         slot.turn.nativeId ??= event.message.id;
         slot.turn.awaiting = false;
+        namedTurn = true;
       } else if (!slot.turn) slot.nextNativeTurnId = event.message.id;
-      else if (slot.turn.origin === "foreground" && !slot.turn.nativeId && event.message.visibility !== "llm_only")
+      else if (slot.turn.origin === "foreground" && !slot.turn.nativeId && event.message.visibility !== "llm_only") {
         slot.turn.nativeId = event.message.id;
+        namedTurn = true;
+        attachRevertToken(slot, slot.turn.userItemId, event.message.id);
+      }
+    }
+    // A steering update comes back as another native user message; matching its text to the row
+    // Paseo already shows is what makes that row rewindable. Unmatched texts are kept for a
+    // steering acknowledgment that has not reached us yet.
+    if (event.type === "user" && !namedTurn && slot.turn && event.message.visibility !== "llm_only") {
+      const text = event.message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
+      const pending = text ? slot.pendingSteers.findIndex((entry) => entry.text === text) : -1;
+      if (pending >= 0) {
+        const [entry] = slot.pendingSteers.splice(pending, 1);
+        attachRevertToken(slot, entry.itemId, event.message.id);
+      } else if (text) remember(slot.recentNativeUsers, { id: event.message.id, text });
     }
     // A command left running (a dev server, a watcher) is reported as owed work too, but it
     // wakes nothing until it exits, so Paseo must not show the session as running meanwhile.
@@ -740,13 +782,17 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       persistenceBuilder: new TimelinePersistence(), itemRevision: 0, savedRevision: -1,
       commandList: [], customCommands: [], skills: [],
       eventWork: opened, releaseEvents, saveWork: Promise.resolve(), settingsWork: Promise.resolve(), completedNativeTurns: new Set(), saveWarning: false, failed: false,
+      pendingSteers: [], recentNativeUsers: [],
       lastPersistence: input.persistence,
     };
     sessions.set(slot.id, slot);
     slot.opening = (async () => {
       const options = optionsSchema.parse(input.config.providerOptions ?? {});
-      const persistence = input.persistence ? await snapshotStore.load(input.persistence) : undefined;
-      if (persistence && persistence.cwd !== input.config.cwd) throw new Error("Resume must use the original Droid working directory");
+      const imported = input.persistence ? parseImportPersistence(input.persistence) : undefined;
+      const persistence = input.persistence && !imported ? await snapshotStore.load(input.persistence) : undefined;
+      const resumed = persistence ?? imported;
+      // Droid records real paths, while Paseo may reach the same directory through a symlink such as macOS /tmp.
+      if (resumed && !(await sameDirectory(resumed.cwd, input.config.cwd))) throw new Error("Resume must use the original Droid working directory");
       // A close cancels only this wait, not another session's shared query.
       let abortCatalog: (() => void) | undefined;
       try {
@@ -773,8 +819,8 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         ...options,
       };
       const sessionsApi = slot.daemon.droid.sessions;
-      const opening = persistence
-        ? sessionsApi.resume(persistence.nativeSessionId, runtime)
+      const opening = resumed
+        ? sessionsApi.resume(resumed.nativeSessionId, runtime)
         : sessionsApi.create({ ...runtime, cwd: input.config.cwd, modelId: input.config.model,
           ...modeSettings(input.config.mode), reasoningEffort: reasoning(input.config.thinkingOption),
           systemPrompt: input.config.systemPrompt ? { type: "preset", preset: "droid", append: input.config.systemPrompt } : undefined,
@@ -795,10 +841,18 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         }
         if (closed || slot.closing) throw new Error("Session closed while opening");
         subscribeNative(slot as Slot & { native: DroidSession });
-        if (persistence) {
+        if (resumed) {
           await withDeadline(() => slot.native!.updateSettings({ modelId: input.config.model, reasoningEffort: reasoning(input.config.thinkingOption), ...modeSettings(input.config.mode) }),
             deps.openTimeoutMs ?? 30_000, "Droid settings update timed out while restoring the session.");
-          for (const value of persistence.items) slot.items.set(value.id, value);
+          if (persistence) {
+            for (const value of persistence.items) slot.items.set(value.id, value);
+          } else {
+            // A session Paseo has never opened has no snapshot yet; its timeline lives only in Droid's history.
+            const history = await withDeadline(() => readNativeHistory(slot.daemon!.droid.sessions as unknown as NativeSessionsApi, slot.native!.id),
+              60_000, "Reading the Droid session history timed out.");
+            for (const value of slot.timeline.replay(history as unknown as FactoryDroidMessage[])) slot.items.set(value.id, value);
+            slot.itemRevision++;
+          }
         }
         if (closed || slot.closing) throw new Error("Session closed while opening");
         // A first empty handle still preserves the native identity if disk is full.
@@ -875,7 +929,15 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         throw new Error("The Droid turn ended before steering was acknowledged. The message may already be in Droid history; send a new prompt to continue.");
       throw error;
     }
-    item(slot, { type: "user_message", id: `paseo:user:${request.clientMessageId}`, clientMessageId: request.clientMessageId, text: prepared.timelineText });
+    const steerItemId = `paseo:user:${request.clientMessageId}`;
+    item(slot, { type: "user_message", id: steerItemId, clientMessageId: request.clientMessageId, text: prepared.timelineText });
+    // Droid may have answered the queued text before this row existed.
+    const steerText = prepared.text.trim();
+    const answered = steerText ? slot.recentNativeUsers.findIndex((entry) => entry.text === steerText) : -1;
+    if (answered >= 0) {
+      const [entry] = slot.recentNativeUsers.splice(answered, 1);
+      attachRevertToken(slot, steerItemId, entry.id);
+    } else if (steerText) remember(slot.pendingSteers, { itemId: steerItemId, text: steerText });
     if (!slot.busy || slot.activeTurnId !== expectedTurnId || slot.turn?.finishing || slot.interrupting || slot.closing) {
       await save(slot);
       throw new Error("The Droid turn ended while sending steering. The message is retained in Droid history; send a new prompt to continue.");
@@ -959,6 +1021,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       return work;
     }
     await applyPendingSettings(slot);
+    if (slot.reverting) throw new Error("Droid is rewinding this session; send the message after it finishes.");
     if (slot.busy || slot.interrupting) throw new Error("Droid is already working; use Steer or stop the active turn before sending another message");
     if (command) {
       if (slot.permissions.hasPending()) throw new Error("Resolve the pending Droid permission or question before running a command.");
@@ -992,7 +1055,8 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     if (slot.turn) throw new Error("Droid started background work; steer it or retry after completion.");
     const turn = beginTurn(slot, "foreground", turnInput);
     const turnId = turn.id;
-    item(slot, { type: "user_message", id: `paseo:user:${request.clientMessageId}`, clientMessageId: request.clientMessageId, text: prepared.timelineText });
+    turn.userItemId = `paseo:user:${request.clientMessageId}`;
+    item(slot, { type: "user_message", id: turn.userItemId, clientMessageId: request.clientMessageId, text: prepared.timelineText });
     emit({ type: "session.prompt_result", sessionId: slot.id, clientMessageId: request.clientMessageId, result: { type: "turn", turnId } });
     emit({ type: "session.turn", sessionId: slot.id, turnId, state: "started" });
     let terminal = false;
@@ -1099,10 +1163,91 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     await slot.saveWork;
     if (sessions.get(slot.id) === slot) sessions.delete(slot.id);
   }
+  /** Droid keeps the session it rewound or forked from; it must not clutter the session list. */
+  function archiveQuietly(slot: Slot, id: string) {
+    void slot.daemon?.droid.sessions.archive(id, { force: true }).catch(() => {});
+  }
+  /**
+   * Droid rewinds into a new session and leaves the original untouched. Paseo reads
+   * request.completed as the promise that the prompt and everything after it are gone, so the
+   * conversation scopes must publish the replacement snapshot before it completes.
+   */
+  async function revert(slot: Slot & { native: DroidSession }, token: unknown, scope: "conversation" | "files" | "both") {
+    let messageId: string;
+    try {
+      messageId = z.object({ messageId: z.string().min(1) }).parse(token).messageId;
+    } catch {
+      throw new Error("This Droid message cannot be rewound.");
+    }
+    if (slot.busy || slot.turn || slot.commandWork) throw new Error("Stop the running Droid turn before rewinding.");
+    if (slot.reverting) throw new Error("Droid is already rewinding this session.");
+    slot.reverting = true;
+    try { await rewindTo(slot, messageId, scope); } finally { slot.reverting = false; }
+  }
+  async function rewindTo(slot: Slot & { native: DroidSession }, messageId: string, scope: "conversation" | "files" | "both") {
+    const index = [...slot.items.values()].findIndex((value) => (value.revertToken as { messageId?: string } | undefined)?.messageId === messageId);
+    if (scope !== "files" && index < 0) throw new Error("This message is not in the saved Droid timeline, so it cannot be rewound.");
+    let filesToRestore: Array<{ filePath: string; contentHash: string; size: number }> = [];
+    let filesToDelete: Array<{ filePath: string }> = [];
+    if (scope !== "conversation") {
+      const info = await withDeadline(() => slot.native.getRewindInfo({ messageId }), 30_000, "Droid did not report which files to rewind in time.");
+      filesToRestore = info.availableFiles;
+      filesToDelete = info.createdFiles;
+    }
+    const result = await withDeadline(() => slot.native.rewind({ messageId, filesToRestore, filesToDelete, forkTitle: "Paseo rewind" }),
+      90_000, "Droid did not finish rewinding in time; reopen the session to check its state.");
+    if (result.failedRestoreCount + result.failedDeleteCount > 0) emit({ type: "session.notice", sessionId: slot.id, notice: {
+      id: `droid-rewind-files:${messageId}`, severity: "warning", title: "Some files were not restored to their earlier state",
+      description: `${result.failedRestoreCount} file(s) could not be restored and ${result.failedDeleteCount} could not be deleted. Check them before continuing.`,
+    } });
+    const oldId = slot.native.id;
+    if (scope === "files") {
+      await closeNative(result.session);
+      archiveQuietly(slot, result.session.id);
+      return;
+    }
+    await enqueue(slot, async () => {
+      const previous = slot.native;
+      slot.native = result.session;
+      subscribeNative(slot as Slot & { native: DroidSession });
+      await closeNative(previous);
+      for (const id of [...slot.items.keys()].slice(index)) slot.items.delete(id);
+      slot.pendingSteers = [];
+      slot.recentNativeUsers = [];
+      slot.itemRevision++;
+    });
+    await save(slot, true, true, "Droid rewound the conversation, but the new session state could not be saved. Keep this session open and restore snapshot storage before reloading.");
+    archiveQuietly(slot, oldId);
+  }
   async function dispatch(input: ProviderInput) {
     requireProviderCapabilities(capabilities, input);
     switch (input.type) {
       case "catalog": emit({ type: "catalog", requestId: input.requestId, catalog: await catalog() }); return;
+      case "sessions": {
+        const spec = await daemonSpec();
+        const handle = await pool.acquire(spec);
+        let rows: ProviderSessionSummary[];
+        try {
+          const known = await snapshotStore.handles?.().catch(() => undefined);
+          rows = await withDeadline(
+            () => listNativeSessions(handle.droid.sessions as unknown as NativeSessionsApi, { cwd: input.cwd, query: input.query, limit: input.limit, known }),
+            60_000, "Listing Droid sessions timed out.");
+        } catch (error) { noteFailure(handle, error); throw error; }
+        emit({ type: "sessions", requestId: input.requestId, sessions: rows });
+        return;
+      }
+      case "session.archive":
+      case "session.unarchive": {
+        const id = nativeSessionIdOf(input.persistence);
+        const handle = await daemon();
+        try {
+          await withDeadline(() => input.type === "session.archive"
+            ? handle.droid.sessions.archive(id, { force: true })
+            : handle.droid.sessions.unarchive(id), 30_000, "Droid did not answer in time.");
+        } catch (error) { noteFailure(handle, error); throw error; }
+        break;
+      }
+      case "session.revert": await revert(get(input.sessionId), input.token, input.scope); break;
       case "session.open": return open(input);
       case "session.prompt": return prompt(get(input.sessionId), input.prompt);
       case "session.permission": get(input.sessionId).permissions.respond(input.permissionId, input.response); return;

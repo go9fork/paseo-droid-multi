@@ -56,6 +56,8 @@ If `paseo` is not on your PATH, the macOS desktop app bundles it at `/Applicatio
 - Steering during a turn, including steering messages with images or documents.
 - PNG, JPEG, GIF, WebP, PDF, and UTF-8 text inputs; validated local file references for other formats.
 - Timeline persistence with resume, close, and compaction.
+- Importing existing Droid sessions, and rewinding a user message with conversation only, files only, or both.
+- Archive sync: archiving an agent in Paseo also archives its native Droid session.
 - Several Droid accounts, each registered as its own provider with its own quota.
 
 ## Multiple accounts
@@ -132,6 +134,16 @@ When an AskUser question is pending, a new composer instruction is supplied as t
 
 Images, PDFs, and UTF-8 text use Droid's native inputs. ZIP, Office, and other binary files provide a filename, type, size, and validated local path so Droid can choose tools for them; these references do not mean the contents were decoded. Each message supports up to 20 attachments, with 16 MiB of native input in total, 10 MiB per image, and 2 MiB per text document. Other local file references support files up to 256 MiB; the plugin reads only a small format header.
 
+## Importing, rewinding, and archiving
+
+**Importing.** In Paseo's **Import session**, each Droid Multi account lists the Droid sessions that account itself created in the current working directory. Child agent sessions and archived sessions are not listed. Droid keeps sessions per API key account, so one account cannot see or continue another account's sessions. On import the plugin reads the complete history from Droid and shows it as the timeline; the plugin's own snapshot is authoritative from then on. A very long session imports at most its most recent 5000 messages. Sessions already open as Paseo agents are not offered again; once such an agent is deleted, its session is offered again and reopens with the timeline Paseo saved.
+
+**Rewinding.** Rewinding a user message supports three scopes: conversation only, conversation and files, and files only. Droid rewinds by forking a new Droid session from just before that message, so the message and everything after it are removed; the plugin switches to the new session and the original Droid session is archived. Conversation and files, and files only, restore files to their state before that message, including deleting files created afterwards; when some files cannot be restored, a warning is shown. Files only keeps the current conversation and restores files alone, through a temporary fork that is archived immediately. A turn must be stopped before rewinding; rewinding during a running turn is rejected.
+
+Rewinding a message also depends on what Droid recorded. A steering message inserted during a turn may not be available as a rewind point, slash commands such as `/compact` cannot be rewind points, and file snapshots Droid has already cleaned up cannot be restored.
+
+**Archiving.** Archiving or unarchiving a Droid Multi agent in Paseo archives or unarchives the matching native Droid session too. Archiving only hides the session from Droid's session list; it does not delete it.
+
 ## Storage
 
 Paseo keeps a short reference containing the native session ID, working directory, and `snapshotKey`. Complete timeline rows stay on the daemon under `$PASEO_HOME/plugin-state/<provider-id>/v2/`. Unchanged rows are reused by content hash; manifests and row files are immutable, and a small atomically replaced head keeps the reference stable. A reference points to the latest committed state, not a point-in-time export.
@@ -176,6 +188,7 @@ The plugin targets `@factory/droid-sdk` 0.12.0. The SDK's `startDaemon()` starts
 - `server/permissions.ts`: tool, plan, Script, and AskUser callbacks.
 - `server/usage.ts` and `server/quota.ts`: per-account quota discovery with the account's API key and Usage report mapping.
 - `server/timeline.ts`: streaming events mapped to stable timeline snapshots.
+- `server/native-sessions.ts`: listing Droid sessions for import, import handles, and paged history reads.
 - `server/session-events.ts`: lifetime native notification subscription and SDK conversion.
 - `server/persistence.ts` and `server/snapshot-store.ts`: immutable row caching, private durable snapshots, and restore.
 - `server/commands.ts`: command presentation, context reports, and session quota reports.

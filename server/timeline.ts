@@ -171,7 +171,7 @@ export class DroidTimeline {
         .filter((block) => block.type === "text")
         .map((block) => block.text)
         .join("\n");
-      if (text) items.push({ type: "user_message", id: `droid:user:${message.id}`, messageId: message.id, text });
+      if (text) items.push({ type: "user_message", id: `droid:user:${message.id}`, messageId: message.id, text, revertToken: { messageId: message.id } });
     }
     message.content.forEach((block, index) => {
       if (block.type === "text" && message.role === "assistant")

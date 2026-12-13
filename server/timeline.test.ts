@@ -219,6 +219,7 @@ test("history replay uses the streaming identities and replays successful todo r
   ];
   const replayed = timeline.replay(messages);
   assert.equal(replayed.find((item) => item.type === "user_message")?.id, "droid:user:user");
+  assert.deepEqual(replayed.find((item) => item.type === "user_message")?.revertToken, { messageId: "user" });
   assert.equal(replayed.find((item) => item.type === "assistant_message")?.id, "droid:assistant_message:assistant:0");
   assert.equal(replayed.find((item) => item.type === "todo")?.id, "droid:todo");
   assert.equal(replayed.find((item) => item.type === "todo")?.items[0].completed, true);
