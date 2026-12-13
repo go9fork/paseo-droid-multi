@@ -1157,6 +1157,12 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     // Ending the native session also rejects an in-flight stream and bounds shutdown.
     // An open still waiting for the daemon notices the closing flag and ends its own session.
     await closeNative(slot.native);
+    // Paseo opens nonpersistent sessions for one-off work such as naming a new agent. Nothing can
+    // reopen them, so they must not pile up in Droid's session list.
+    if (slot.native && !slot.config.persist && slot.daemon) {
+      const { daemon, native } = slot;
+      await withDeadline(() => daemon.droid.sessions.archive(native.id, { force: true }), 5000, "Droid did not archive the session in time.").catch(() => {});
+    }
     await slot.task;
     await slot.commandWork?.catch(() => {});
     await enqueue(slot, async () => { if (slot.turn) await finishTurn(slot, slot.turn, { state: "canceled" }); });

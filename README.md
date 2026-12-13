@@ -142,7 +142,7 @@ Images, PDFs, and UTF-8 text use Droid's native inputs. ZIP, Office, and other b
 
 Rewinding a message also depends on what Droid recorded. A steering message inserted during a turn may not be available as a rewind point, slash commands such as `/compact` cannot be rewind points, and file snapshots Droid has already cleaned up cannot be restored.
 
-**Archiving.** Archiving or unarchiving a Droid Multi agent in Paseo archives or unarchives the matching native Droid session too. Archiving only hides the session from Droid's session list; it does not delete it.
+**Archiving.** Archiving or unarchiving a Droid Multi agent in Paseo archives or unarchives the matching native Droid session too. Archiving only hides the session from Droid's session list; it does not delete it. One-off sessions Paseo opens for tasks such as generating a title and branch name are archived when Paseo closes them.
 
 ## Storage
 

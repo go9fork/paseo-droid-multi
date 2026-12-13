@@ -751,6 +751,23 @@ test("compaction keeps its observer and nonpersistent sessions never write snaps
   } finally { await h.cleanup(); }
 });
 
+test("closing a nonpersistent session archives its Droid session, and closing a persistent one does not", async () => {
+  const h = await setup();
+  try {
+    await h.open("kept");
+    await h.connection.send({ type: "session.open", requestId: "open:one-off", sessionId: "one-off", config: { ...h.config, persist: false }, history: "skip" });
+    await h.waitFor("session.ready", (event) => event.sessionId === "one-off");
+    h.natives[1].id = randomUUID();
+    await h.prompt("name it", "one-off");
+    await h.waitFor("session.turn", (event) => event.sessionId === "one-off" && event.state === "completed");
+    for (const id of ["kept", "one-off"]) {
+      await h.connection.send({ type: "session.close", requestId: `close-${id}`, sessionId: id });
+      await h.waitFor("request.completed", (event) => event.requestId === `close-${id}`);
+    }
+    assert.deepEqual(h.archives, [{ id: h.natives[1].id, force: true }]);
+  } finally { await h.cleanup(); }
+});
+
 test("an idle permission card blocks commands until it is explicitly resolved", async () => {
   const h = await setup();
   try {
