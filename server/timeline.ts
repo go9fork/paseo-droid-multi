@@ -15,6 +15,19 @@ export class DroidTimeline {
   private readonly pendingText = new Map<string, { messageId: string; blockIndex: number; type: TextItem["type"]; chunks: string[]; length: number }>();
   private pendingCharacters = 0;
   private readonly retractionNotices = new Set<string>();
+  /** Subagent session behind each Task call, so every later update of that call keeps pointing at it. */
+  private readonly childSessions = new Map<string, string>();
+
+  /** A subagent session has no Paseo-owned prompt row, so its native user messages are the visible ones. */
+  constructor(private readonly showUserMessages = false) {}
+
+  linkChild(toolUseId: string, childSessionId: string): ProviderTimelineItem[] {
+    this.childSessions.set(toolUseId, childSessionId);
+    const state = this.tools.get(toolUseId);
+    if (!state) return [];
+    state.item = { ...state.item, detail: this.detail(state.item.name, state.input, toolUseId, state.output) };
+    return this.changed([state.item]);
+  }
 
   get hasPendingText(): boolean { return this.pendingText.size > 0; }
 
@@ -79,7 +92,7 @@ export class DroidTimeline {
       case "user":
         // The provider owns the live user row and its clientMessageId. Native
         // user messages can still carry results from tools.
-        items = this.message(event.message, false);
+        items = this.message(event.message, this.showUserMessages);
         break;
       case "assistant_message_retracted": {
         let found = false;
@@ -116,7 +129,7 @@ export class DroidTimeline {
         // fullOutput is a snapshot; other progress strings describe the latest
         // update and must not be blindly concatenated as output chunks.
         state.output = previewToolText(event.update.fullOutput ?? event.content);
-        state.item = { ...state.item, detail: detailForTool(state.item.name, state.input, state.output) };
+        state.item = { ...state.item, detail: this.detail(state.item.name, state.input, event.toolUseId, state.output) };
         items = [state.item];
         break;
       }
@@ -195,10 +208,16 @@ export class DroidTimeline {
       id: `droid:tool:${id}`,
       callId: id,
       name: name || previous?.item.name || "Droid tool",
-      detail: detailForTool(name || previous?.item.name || "Droid tool", merged, previous?.output),
+      detail: this.detail(name || previous?.item.name || "Droid tool", merged, id, previous?.output),
     };
     this.tools.set(id, { input: merged, item, output: previous?.output });
     return item;
+  }
+
+  private detail(name: string, input: Record<string, unknown>, toolUseId: string, output?: string) {
+    const detail = detailForTool(name, input, output);
+    const childSessionId = this.childSessions.get(toolUseId);
+    return detail.type === "sub_agent" && childSessionId ? { ...detail, childSessionId } : detail;
   }
 
   private toolResultItems(id: string, name: string, content: unknown, failed: boolean): ProviderTimelineItem[] {
@@ -212,7 +231,7 @@ export class DroidTimeline {
     this.tool(id, name, this.tools.get(id)?.input ?? {});
     const state = this.tools.get(id)!;
     state.output = toolResultText(content);
-    const detail = detailForTool(state.item.name, state.input, state.output);
+    const detail = this.detail(state.item.name, state.input, id, state.output);
     state.item = failed
       ? { ...state.item, detail, status: "failed", error: state.output || "Droid tool failed" }
       : { ...state.item, detail, status: "completed", error: null };

@@ -224,6 +224,13 @@ interface SetupOptions {
   standardUsage?: StandardUsage;
   trace?: (line: string) => void;
   idleCloseMs?: number;
+  /** Capabilities Paseo offers; defaults to everything this plugin supports. */
+  capabilities?: readonly string[];
+  /** Stored messages of a subagent, newest first as Droid lists them. */
+  childHistory?: Record<string, unknown[]>;
+  childHistoryFails?: boolean;
+  /** Subagents that have no live worker, so observing them yields nothing. */
+  finishedChildren?: readonly string[];
 }
 
 async function setup(script: Script = successful, gates: SetupOptions = {}) {
@@ -238,6 +245,8 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
   const steerCalls: Array<{ text: string; options?: SteeringOptions }> = [];
   const steerStarted = deferred<void>();
   const sends = new Map<string, Promise<void>>();
+  const childListeners = new Map<string, Set<(notification: Record<string, unknown>) => void>>();
+  const detachedChildren: string[] = [];
   const OWNER_PID = 1000;
   let nextPid = 2000;
   function track(native: FakeNative) {
@@ -281,6 +290,23 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
           native.id = id;
           return track(native);
         },
+        async observe(id: string) {
+          if (gates.finishedChildren?.includes(id)) return null;
+          return {
+            id,
+            onNotification(callback: (notification: Record<string, unknown>) => void) {
+              const set = childListeners.get(id) ?? new Set();
+              childListeners.set(id, set);
+              set.add(callback);
+              return () => { set.delete(callback); };
+            },
+            async detach() { detachedChildren.push(id); childListeners.get(id)?.clear(); },
+          };
+        },
+        async getMessages(id: string) {
+          if (gates.childHistoryFails) throw new Error("no such session");
+          return gates.childHistory?.[id] ?? [];
+        },
         getContextBreakdown: gates.contextBreakdown ?? (async () => ({
           modelId: "test-model", modelDisplayName: "Test model", contextBudget: 128000, usedTokens: 1000, freeTokens: 127000,
           categories: [{ name: "Messages", tokens: 1000 }],
@@ -319,7 +345,7 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     ...(gates.usageReplayDelaysMs ? { usageReplayDelaysMs: gates.usageReplayDelaysMs } : {}),
   } as unknown as DroidDependencies;
   const connection = await createDroidProvider(deps, { id: "droid-multi-a", label: "A" }).connect({
-    versions: [1], capabilities: supported,
+    versions: [1], capabilities: (gates.capabilities ?? supported) as typeof supported,
     launch: { command: "fake-droid", args: [], env: { FACTORY_API_KEY: "test-key" } },
   });
   const events: ProviderEvent[] = [];
@@ -391,7 +417,16 @@ async function setup(script: Script = successful, gates: SetupOptions = {}) {
     await rm(directory, { recursive: true, force: true });
     assert.deepEqual(invalid, [], "Every emitted event must satisfy the Paseo provider protocol");
   }
-  return { connection, events, waitFor, config, open, prompt, sendPrompt, sent, rejectedSteer, terminalTurns, cleanup, daemons, pool, natives, resumed, snapshotStore, createStarted, modelsStarted, steerCalls, steerStarted, catalogCalls: () => catalogCalls };
+  function notifyChild(id: string, payload: unknown) {
+    const parsed = SessionNotificationPayloadSchema.safeParse(payload);
+    assert.ok(parsed.success, parsed.success ? "" : parsed.error.message);
+    for (const callback of [...(childListeners.get(id) ?? [])]) callback(parsed.data as unknown as Record<string, unknown>);
+  }
+  async function childObserved(id: string) {
+    for (let attempt = 0; attempt < 100 && !childListeners.get(id)?.size; attempt++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(childListeners.get(id)?.size, "The child session was never observed");
+  }
+  return { connection, events, waitFor, notifyChild, childObserved, detachedChildren, config, open, prompt, sendPrompt, sent, rejectedSteer, terminalTurns, cleanup, daemons, pool, natives, resumed, snapshotStore, createStarted, modelsStarted, steerCalls, steerStarted, catalogCalls: () => catalogCalls };
 }
 
 function catalogModel(tokenMultiplier: number, id = "test-model"): ModelInfo {
@@ -2602,5 +2637,193 @@ test("an owed-work report keeps a running background turn open", async () => {
     awaitBackgroundWork(h.natives[0]);
     await pause(150);
     assert.equal(h.terminalTurns().length, 0);
+  } finally { await h.cleanup(); }
+});
+
+const childId = "0a1b2c3d-1111-4222-8333-444455556666";
+const stored = (id: string, seq: number, role: string, content: unknown[], extra: Record<string, unknown> = {}) =>
+  ({ id, role, seq, content, createdAt: seq, updatedAt: seq, ...extra });
+const childHistory = [
+  stored("child-answer", 4, "assistant", [{ type: "text", text: "Found three files." }]),
+  stored("child-result", 3, "tool", [{ type: "tool_result", toolUseId: "child-ls", content: "a\nb\nc", isError: false }]),
+  stored("child-call", 2, "assistant", [{ type: "tool_use", id: "child-ls", name: "Execute", input: { command: "ls" } }]),
+  stored("child-prompt", 1, "user", [{ type: "text", text: "List the files" }]),
+  stored("child-context", 0, "user", [{ type: "text", text: "context" }], { visibility: "llm_only" }),
+];
+
+async function* launchesSubagent(native: FakeNative): AsyncGenerator<DroidMessage> {
+  yield { type: "tool_call", toolUseId: "task-1", name: "Task", input: { description: "list files", subagent_type: "explorer", prompt: "ls" } } as DroidMessage;
+  native.notify({ type: "child_session_available", childSessionId: childId, toolUseId: "task-1", subagentType: "explorer", description: "list files", timestamp: 1 });
+  yield { type: "tool_result", toolUseId: "task-1", toolName: "Task", content: "Task launched in background.", isError: false } as DroidMessage;
+  yield result();
+}
+
+function childRows(h: Awaited<ReturnType<typeof setup>>, sessionId = childId) {
+  return h.events.flatMap((event) => event.type === "timeline.item" && event.sessionId === sessionId ? [event.item] : []);
+}
+
+test("a Task call opens a child session that follows the subagent and ends with it", async () => {
+  const h = await setup(launchesSubagent);
+  try {
+    await h.open();
+    await h.prompt();
+    const opened = await h.waitFor("session.opened", (event) => event.sessionId === childId);
+    assert.equal(opened.parentSessionId, "session");
+    assert.equal(opened.toolCallId, "task-1");
+    assert.equal(opened.restoration, "parent");
+    assert.equal(opened.title, "list files");
+    await h.waitFor("session.turn", (event) => event.sessionId === "session" && event.state === "completed");
+    const call = h.events.findLast((event) => event.type === "timeline.item" && event.sessionId === "session" && event.item.type === "tool_call");
+    assert.ok(call?.type === "timeline.item" && call.item.type === "tool_call" && call.item.detail.type === "sub_agent");
+    assert.equal(call.item.detail.childSessionId, childId, "The Task card must point at the child session, even after its result arrives");
+    assert.ok(h.events.findIndex((event) => event.type === "session.opened" && event.sessionId === childId)
+      < h.events.findIndex((event) => event.type === "session.ready" && event.sessionId === childId));
+
+    await h.childObserved(childId);
+    h.notifyChild(childId, { type: "create_message", message: { id: "child-prompt", role: "user", content: [{ type: "text", text: "List the files" }], createdAt: 0, updatedAt: 0 } });
+    h.notifyChild(childId, { type: "tool_call", toolUse: { type: "tool_use", id: "child-ls", name: "Execute", input: { command: "ls" } } });
+    h.notifyChild(childId, { type: "tool_result", toolUseId: "child-ls", content: "a", messageId: "m1" });
+    h.notifyChild(childId, { type: "assistant_text_delta", messageId: "child-answer", blockIndex: 0, textDelta: "Found " });
+    h.notifyChild(childId, { type: "assistant_text_delta", messageId: "child-answer", blockIndex: 0, textDelta: "files." });
+    await h.waitFor("timeline.item", (event) => event.sessionId === childId && event.item.type === "assistant_message" && event.item.text === "Found files.");
+    const rows = childRows(h);
+    assert.ok(rows.some((row) => row.type === "user_message" && row.text === "List the files"), "The subagent's task prompt is its first row");
+    assert.ok(rows.some((row) => row.type === "tool_call" && row.detail.type === "shell" && row.status === "completed"));
+    assert.equal(h.events.some((event) => event.type === "timeline.item" && event.sessionId === "session" && event.item.type === "assistant_message" && event.item.text.includes("Found")), false,
+      "The subagent's output must stay out of the parent's timeline");
+
+    h.natives[0].notify({ type: "child_session_settled", childSessionId: childId, toolUseId: "task-1", status: "completed", timestamp: 2 });
+    const ended = await h.waitFor("session.turn", (event) => event.sessionId === childId && event.state === "completed");
+    const started = h.events.find((event) => event.type === "session.turn" && event.sessionId === childId && event.state === "started");
+    assert.equal(ended.turnId, started?.type === "session.turn" ? started.turnId : undefined);
+    assert.equal(h.terminalTurns().length, 1, "The subagent's end must not end the parent's turn");
+  } finally { await h.cleanup(); }
+});
+
+test("a subagent that fails or is cancelled ends its child turn with that state and stops its running tools", async () => {
+  for (const [status, state] of [["failed", "failed"], ["cancelled", "canceled"]] as const) {
+    const h = await setup(launchesSubagent);
+    try {
+      await h.open();
+      await h.prompt();
+      await h.waitFor("session.opened", (event) => event.sessionId === childId);
+      await h.childObserved(childId);
+      h.notifyChild(childId, { type: "tool_call", toolUse: { type: "tool_use", id: "child-ls", name: "Execute", input: { command: "sleep 9" } } });
+      await h.waitFor("timeline.item", (event) => event.sessionId === childId && event.item.type === "tool_call");
+      h.natives[0].notify({ type: "child_session_settled", childSessionId: childId, toolUseId: "task-1", status, timestamp: 2 });
+      await h.waitFor("session.turn", (event) => event.sessionId === childId && event.state === state);
+      assert.notEqual(childRows(h).findLast((row) => row.type === "tool_call")?.status, "running");
+    } finally { await h.cleanup(); }
+  }
+});
+
+test("the saved Task call carries the child link, and a reopened parent publishes its child with the stored history", async () => {
+  const h = await setup(launchesSubagent, { childHistory: { [childId]: childHistory }, finishedChildren: [childId] });
+  try {
+    await h.open();
+    await h.prompt();
+    await h.waitFor("session.turn", (event) => event.sessionId === "session" && event.state === "completed");
+    const saved = await h.waitFor("session.persistence");
+    const snapshot = await h.snapshotStore.load(saved.persistence);
+    const card = snapshot.items.find((row) => row.type === "tool_call");
+    assert.ok(card?.type === "tool_call" && card.detail.type === "sub_agent");
+    assert.equal(card.detail.childSessionId, childId);
+    assert.equal(snapshot.items.some((row) => row.type === "tool_call" && row.detail.type === "shell"), false, "Child rows are not saved in the parent snapshot");
+    await h.connection.send({ type: "session.close", requestId: "close-parent", sessionId: "session" });
+    await h.waitFor("session.closed", (event) => event.sessionId === "session");
+    assert.ok(h.events.some((event) => event.type === "session.closed" && event.sessionId === childId), "Closing a parent closes its children");
+
+    const before = h.events.length;
+    await h.open("reopened", saved.persistence);
+    const reopened = h.events.slice(before);
+    const opened = reopened.find((event) => event.type === "session.opened" && event.sessionId === childId);
+    assert.ok(opened?.type === "session.opened");
+    assert.equal(opened.parentSessionId, "reopened");
+    assert.equal(opened.toolCallId, "task-1");
+    assert.equal(opened.restoration, "parent");
+    const rows = reopened.flatMap((event) => event.type === "timeline.item" && event.sessionId === childId ? [event.item] : []);
+    assert.deepEqual([...new Map(rows.map((row) => [row.id, row.type])).values()], ["user_message", "tool_call", "assistant_message"], "History is published oldest first, without Droid's internal context message");
+    assert.ok(reopened.findIndex((event) => event.type === "session.ready" && event.sessionId === childId)
+      < reopened.findIndex((event) => event.type === "session.ready" && event.sessionId === "reopened"));
+    assert.equal(reopened.some((event) => event.type === "session.turn" && event.sessionId === childId), false, "A finished subagent has no turn to report");
+  } finally { await h.cleanup(); }
+});
+
+test("a subagent that is still running when the parent reopens keeps streaming into its child session", async () => {
+  const h = await setup(launchesSubagent, { childHistory: { [childId]: childHistory } });
+  try {
+    await h.open();
+    await h.prompt();
+    const saved = await h.waitFor("session.persistence");
+    await h.connection.send({ type: "session.close", requestId: "close-parent", sessionId: "session" });
+    await h.waitFor("session.closed", (event) => event.sessionId === "session");
+    await h.open("reopened", saved.persistence);
+    await h.childObserved(childId);
+    h.notifyChild(childId, { type: "assistant_text_delta", messageId: "later", blockIndex: 0, textDelta: "Still working" });
+    await h.waitFor("timeline.item", (event) => event.sessionId === childId && event.item.type === "assistant_message" && event.item.text === "Still working");
+  } finally { await h.cleanup(); }
+});
+
+test("a reopened parent still opens when a subagent's history can no longer be read", async () => {
+  const h = await setup(launchesSubagent, { childHistoryFails: true, finishedChildren: [childId] });
+  try {
+    await h.open();
+    await h.prompt();
+    const saved = await h.waitFor("session.persistence");
+    await h.connection.send({ type: "session.close", requestId: "close-parent", sessionId: "session" });
+    await h.waitFor("session.closed", (event) => event.sessionId === "session");
+    await h.open("reopened", saved.persistence);
+    assert.ok(childRows(h).some((row) => row.type === "notification" && row.level === "warning"));
+    assert.ok(h.events.some((event) => event.type === "session.ready" && event.sessionId === childId));
+  } finally { await h.cleanup(); }
+});
+
+test("a resumed subagent reuses its child session and links the new Task call to it", async () => {
+  const h = await setup(launchesSubagent);
+  try {
+    await h.open();
+    await h.prompt();
+    await h.waitFor("session.opened", (event) => event.sessionId === childId);
+    await h.waitFor("session.turn", (event) => event.sessionId === "session" && event.state === "completed");
+    h.natives[0].notify({ type: "child_session_settled", childSessionId: childId, toolUseId: "task-1", status: "completed", timestamp: 2 });
+    await h.waitFor("session.turn", (event) => event.sessionId === childId && event.state === "completed");
+    h.natives[0].notify({ type: "tool_call", toolUse: { type: "tool_use", id: "task-2", name: "Task", input: { description: "again", subagent_type: "explorer", resume: childId } } });
+    h.natives[0].notify({ type: "child_session_available", childSessionId: childId, toolUseId: "task-2", subagentType: "explorer", description: "again", timestamp: 3 });
+    await h.waitFor("session.turn", (event) => event.sessionId === childId && event.state === "started", h.events.findLastIndex((event) => event.type === "session.turn" && event.sessionId === childId && event.state === "completed"));
+    assert.equal(h.events.filter((event) => event.type === "session.opened" && event.sessionId === childId).length, 1);
+    const again = h.events.findLast((event) => event.type === "timeline.item" && event.sessionId === "session" && event.item.type === "tool_call" && event.item.callId === "task-2");
+    assert.ok(again?.type === "timeline.item" && again.item.type === "tool_call" && again.item.detail.type === "sub_agent");
+    assert.equal(again.item.detail.childSessionId, childId);
+  } finally { await h.cleanup(); }
+});
+
+test("without the subsession capability a Task call stays a single card and no child session is published", async () => {
+  const h = await setup(launchesSubagent, { capabilities: supported.filter((value) => value !== "session.subsession") });
+  try {
+    await h.open();
+    await h.prompt();
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    await pause(30);
+    assert.equal(h.events.some((event) => event.type === "session.opened" && event.sessionId !== "session"), false);
+    const card = h.events.findLast((event) => event.type === "timeline.item" && event.item.type === "tool_call");
+    assert.ok(card?.type === "timeline.item" && card.item.type === "tool_call" && card.item.detail.type === "sub_agent");
+    assert.equal(card.item.detail.childSessionId, undefined);
+  } finally { await h.cleanup(); }
+});
+
+test("closing the parent stops following its subagents", async () => {
+  const h = await setup(launchesSubagent);
+  try {
+    await h.open();
+    await h.prompt();
+    await h.waitFor("session.opened", (event) => event.sessionId === childId);
+    await h.childObserved(childId);
+    await h.connection.send({ type: "session.close", requestId: "close-parent", sessionId: "session" });
+    await h.waitFor("session.closed", (event) => event.sessionId === "session");
+    assert.deepEqual(h.detachedChildren, [childId]);
+    const rows = childRows(h).length;
+    h.notifyChild(childId, { type: "assistant_text_delta", messageId: "late", blockIndex: 0, textDelta: "late" });
+    await pause(80);
+    assert.equal(childRows(h).length, rows);
   } finally { await h.cleanup(); }
 });

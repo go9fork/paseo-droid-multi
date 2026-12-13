@@ -6,7 +6,10 @@ import {
   TimeoutError as DroidTimeoutError,
   type DroidSession,
   type DroidMcpServerConfig,
+  type FactoryDroidMessage,
   type GetContextStatsResult,
+  type SessionObserver,
+  TaskInvocationStatus,
 } from "./droid-sdk.cjs";
 import { execCommand } from "@getpaseo/plugin/server";
 import {
@@ -46,7 +49,7 @@ import {
   formatContext, readSessionLimits, type NativeCommand,
 } from "./commands";
 
-export const supported = ["prompt.message", "prompt.command", "prompt.image", "prompt.steer", "session.configure", "session.persistence", "permission", "permission.tool_policy"] as const;
+export const supported = ["prompt.message", "prompt.command", "prompt.image", "prompt.steer", "session.configure", "session.persistence", "session.subsession", "permission", "permission.tool_policy"] as const;
 const optionsSchema = z.object({
   disableBuiltinSkills: z.boolean().optional(),
   disabledToolIds: z.array(z.string()).optional(),
@@ -167,6 +170,16 @@ interface Turn {
   /** Pending close for a background turn that Droid has left idle without reporting its completion. */
   idleTimer?: ReturnType<typeof setTimeout>;
 }
+/** A subagent Droid hosts as a session of its own, shown as a child of the session whose Task call started it. */
+interface Child {
+  id: string;
+  timeline: DroidTimeline;
+  /** Set while the subagent is running, so that its end can be reported as the end of one turn. */
+  turnId?: string;
+  observer?: SessionObserver;
+  unsubscribe?: () => void;
+  textFlushTimer?: ReturnType<typeof setTimeout>;
+}
 interface Slot {
   id: string;
   config: ProviderSessionConfig;
@@ -190,6 +203,7 @@ interface Slot {
   lifetime: AbortController;
   permissions: Permissions;
   timeline: DroidTimeline;
+  children: Map<string, Child>;
   items: Map<string, ProviderTimelineItem>;
   persistenceBuilder: TimelinePersistence;
   itemRevision: number;
@@ -278,6 +292,120 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       id: "droid-persistence-write-failed", severity: "warning", title: "Droid timeline was not saved",
       description: "The previous saved state is retained. Check the local snapshot storage and available disk space; saving will be retried at the next checkpoint.",
     } });
+  }
+  function childItems(child: Child, values: readonly ProviderTimelineItem[]) {
+    for (const value of values) emit({ type: "timeline.item", sessionId: child.id, item: value });
+  }
+  function flushChild(child: Child) {
+    if (child.textFlushTimer) clearTimeout(child.textFlushTimer);
+    child.textFlushTimer = undefined;
+    childItems(child, child.timeline.flush());
+  }
+  function scheduleChildFlush(slot: Slot, child: Child) {
+    if (!child.timeline.hasPendingText || child.textFlushTimer) return;
+    child.textFlushTimer = setTimeout(() => {
+      child.textFlushTimer = undefined;
+      if (!closed && !slot.closing && slot.children.get(child.id) === child) flushChild(child);
+    }, 50);
+  }
+  function unfollowChild(child: Child) {
+    child.unsubscribe?.();
+    child.unsubscribe = undefined;
+    const observer = child.observer;
+    child.observer = undefined;
+    void observer?.detach().catch(() => {});
+  }
+  function stopChildren(slot: Slot) {
+    for (const child of slot.children.values()) {
+      unfollowChild(child);
+      if (child.textFlushTimer) clearTimeout(child.textFlushTimer);
+      child.textFlushTimer = undefined;
+      child.timeline.release();
+    }
+  }
+  /** Follows the subagent's own notifications; it has no live worker once it has finished. */
+  async function followChild(slot: Slot, child: Child) {
+    unfollowChild(child);
+    const droid = slot.daemon?.droid;
+    if (!droid) return;
+    const pending = droid.sessions.observe(child.id);
+    try {
+      const observer = await withDeadline(() => pending, deps.commandTimeoutMs ?? 5000, "Droid did not answer in time.");
+      if (!observer) return;
+      if (closed || slot.closing || slot.failed || slot.children.get(child.id) !== child) { void observer.detach().catch(() => {}); return; }
+      child.observer = observer;
+      child.unsubscribe = observeSession(observer, (update) => {
+        if (update.type !== "message") return;
+        void enqueue(slot, () => {
+          if (closed || slot.closing || slot.failed || slot.children.get(child.id) !== child) return;
+          childItems(child, child.timeline.handle(update.message));
+          scheduleChildFlush(slot, child);
+        });
+      });
+    } catch (error) {
+      // An observer that arrives after the wait must not stay attached.
+      void pending.then((late) => late?.detach(), () => undefined).catch(() => {});
+      trace(slot, `child ${child.id.slice(0, 8)} not followed: ${message(error)}`);
+    }
+  }
+  /** What the observer missed before it attached, and the whole history of a subagent that has finished. */
+  async function replayChild(slot: Slot, child: Child, warn: boolean) {
+    const droid = slot.daemon?.droid;
+    if (!droid) return;
+    try {
+      const stored = await withDeadline(() => droid.sessions.getMessages(child.id), deps.commandTimeoutMs ?? 5000, "Droid did not answer in time.");
+      if (closed || slot.closing || slot.failed || slot.children.get(child.id) !== child) return;
+      // Droid lists the newest message first.
+      const ordered = [...stored].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+      childItems(child, child.timeline.replay(ordered as unknown as FactoryDroidMessage[]));
+    } catch (error) {
+      trace(slot, `child ${child.id.slice(0, 8)} history unavailable: ${message(error)}`);
+      if (warn) childItems(child, [{ type: "notification", id: "droid:child-history", level: "warning", message: "This subagent's history is no longer available from Droid." }]);
+    }
+  }
+  function announceChild(slot: Slot, child: Child, toolCallId: string | undefined, title: string, kind: string | undefined) {
+    slot.children.set(child.id, child);
+    emit({ type: "session.opened", sessionId: child.id, parentSessionId: slot.id, ...(toolCallId ? { toolCallId } : {}),
+      capabilities: [], restoration: "parent", title, ...(kind ? { description: kind } : {}), cwd: slot.config.cwd });
+  }
+  async function openChild(slot: Slot, update: Extract<NativeUpdate, { type: "child-available" }>) {
+    if (!capabilities.includes("session.subsession")) return;
+    let child = slot.children.get(update.childSessionId);
+    if (!child) {
+      child = { id: update.childSessionId, timeline: new DroidTimeline(true) };
+      announceChild(slot, child, update.toolUseId, update.description ?? update.subagentType ?? "Subagent", update.subagentType);
+      emit({ type: "session.ready", sessionId: child.id });
+    }
+    // A resumed subagent is announced again by the new Task call that resumes it.
+    if (update.toolUseId) for (const value of slot.timeline.linkChild(update.toolUseId, child.id)) item(slot, value);
+    child.turnId = randomUUID();
+    emit({ type: "session.turn", sessionId: child.id, turnId: child.turnId, state: "started" });
+    await followChild(slot, child);
+    await replayChild(slot, child, false);
+  }
+  function settleChild(slot: Slot, update: Extract<NativeUpdate, { type: "child-settled" }>) {
+    const child = slot.children.get(update.childSessionId);
+    if (!child) return;
+    const state = update.status === TaskInvocationStatus.Completed ? "completed" : update.status === TaskInvocationStatus.Cancelled ? "canceled" : "failed";
+    flushChild(child);
+    childItems(child, child.timeline.finishTools(state));
+    if (!child.turnId) return;
+    emit({ type: "session.turn", sessionId: child.id, turnId: child.turnId, state, ...(state === "failed" ? { error: { message: "The subagent did not complete." } } : {}) });
+    child.turnId = undefined;
+  }
+  /** A restored parent must publish its children again; they are rebuilt from the Task calls it saved. */
+  async function restoreChildren(slot: Slot) {
+    if (!capabilities.includes("session.subsession")) return;
+    for (const value of [...slot.items.values()]) {
+      if (value.type !== "tool_call" || value.detail.type !== "sub_agent") continue;
+      const id = value.detail.childSessionId;
+      if (!id || slot.children.has(id)) continue;
+      const child: Child = { id, timeline: new DroidTimeline(true) };
+      announceChild(slot, child, value.callId, value.detail.description ?? value.detail.subAgentType ?? "Subagent", value.detail.subAgentType);
+      await replayChild(slot, child, true);
+      await followChild(slot, child);
+      emit({ type: "session.ready", sessionId: child.id });
+    }
   }
   async function save(slot: Slot, publish = true, required = false): Promise<ProviderPersistence | undefined> {
     if (!slot.native || !slot.config.persist) return;
@@ -425,6 +553,8 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     }
     if (update.type === "background-work") { slot.backgroundWork = update.count; return; }
     if (update.type === "background-processes") { slot.backgroundProcesses = update.count; return; }
+    if (update.type === "child-available") { await openChild(slot, update); return; }
+    if (update.type === "child-settled") { settleChild(slot, update); return; }
     const event = update.message;
     if (event.type === "user" && event.message.content.some((block) => block.type === "text")) {
       if (slot.turn?.awaiting) {
@@ -476,6 +606,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     slot.failed = true;
     slot.unsubscribe?.();
     slot.unsubscribe = undefined;
+    stopChildren(slot);
     cancelTextFlush(slot);
     cancelUsageReplays(slot);
     slot.permissions.cancelAll();
@@ -605,7 +736,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     const slot: Slot = {
       id: input.sessionId, config: input.config, busy: false, interrupting: false, steerWork: Promise.resolve(), closing: false, lifetime: new AbortController(),
       permissions: new Permissions(input.sessionId, emit, input.config.toolPolicy),
-      timeline: new DroidTimeline(), items: new Map(), catalog: { models: [], modes: [] }, usage: {}, contextRevision: 0, usageReplayTimers: new Set(),
+      timeline: new DroidTimeline(), children: new Map(), items: new Map(), catalog: { models: [], modes: [] }, usage: {}, contextRevision: 0, usageReplayTimers: new Set(),
       persistenceBuilder: new TimelinePersistence(), itemRevision: 0, savedRevision: -1,
       commandList: [], customCommands: [], skills: [],
       eventWork: opened, releaseEvents, saveWork: Promise.resolve(), settingsWork: Promise.resolve(), completedNativeTurns: new Set(), saveWarning: false, failed: false,
@@ -676,6 +807,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         emit({ type: "session.opened", requestId: input.requestId, sessionId: slot.id, capabilities, restoration: "core", cwd: slot.config.cwd,
           ...(slot.config.persist ? { persistence: initialPersistence } : {}) });
         if (input.history === "replay") for (const value of slot.items.values()) emit({ type: "timeline.item", sessionId: slot.id, item: value });
+        await restoreChildren(slot);
         emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot as Slot & { native: DroidSession }) });
         void refreshContext(slot);
         await refreshCommands(slot);
@@ -952,6 +1084,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     slot.closing = true;
     slot.unsubscribe?.();
     slot.unsubscribe = undefined;
+    stopChildren(slot);
     cancelTextFlush(slot);
     cancelUsageReplays(slot);
     slot.permissions.close();
@@ -1034,7 +1167,9 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       }
       case "session.close": {
         const slot = sessions.get(input.sessionId);
+        const children = slot ? [...slot.children.keys()] : [];
         if (slot) await closeSlot(slot);
+        for (const id of children) emit({ type: "session.closed", sessionId: id });
         emit({ type: "session.closed", sessionId: input.sessionId });
         break;
       }
