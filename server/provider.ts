@@ -25,6 +25,7 @@ import {
   type ProviderPersistence,
   type ProviderUsage,
   type ProviderCommand,
+  type ProviderConfigChanges,
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
 import { DaemonPool, FileDaemonRecordStore, type DaemonHandle, type DaemonSpec } from "./daemon";
@@ -203,6 +204,10 @@ interface Slot {
   turn?: Turn;
   /** Latest idle activity reported by Droid, independent of the turn lifecycle. */
   awaitingBackground?: boolean;
+  /** A model or thinking change made while a turn runs; it takes effect when that turn ends. */
+  pendingSettings?: { model?: string; thinkingOption?: string };
+  /** Settings writes run one at a time, in the order they were asked for. */
+  settingsWork: Promise<void>;
   /** Background work and background processes Droid last reported; their difference is the work that is not a plain command. */
   backgroundWork?: number;
   backgroundProcesses?: number;
@@ -383,6 +388,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     slot.turn = undefined;
     slot.activeTurnId = undefined;
     slot.busy = false;
+    if (slot.native) void applyPendingSettings(slot as Slot & { native: DroidSession });
     emit({ type: "session.turn", sessionId: slot.id, turnId: turn.id, ...outcome });
     trace(slot, `end ${turn.origin} native=${turn.nativeId ?? "-"} ${outcome.state}`);
     turn.releaseFinished();
@@ -458,7 +464,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     for (const value of slot.timeline.handle(event)) item(slot, value);
     scheduleTextFlush(slot);
     if (event.type === "settings_updated") {
-      emit({ type: "session.config", sessionId: slot.id, config: configState(slot.native!, slot.catalog) });
+      emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot as Slot & { native: DroidSession }) });
       void refreshContext(slot);
     }
     if (event.type === "token_usage_update") publishUsage(slot, {
@@ -602,7 +608,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       timeline: new DroidTimeline(), items: new Map(), catalog: { models: [], modes: [] }, usage: {}, contextRevision: 0, usageReplayTimers: new Set(),
       persistenceBuilder: new TimelinePersistence(), itemRevision: 0, savedRevision: -1,
       commandList: [], customCommands: [], skills: [],
-      eventWork: opened, releaseEvents, saveWork: Promise.resolve(), completedNativeTurns: new Set(), saveWarning: false, failed: false,
+      eventWork: opened, releaseEvents, saveWork: Promise.resolve(), settingsWork: Promise.resolve(), completedNativeTurns: new Set(), saveWarning: false, failed: false,
       lastPersistence: input.persistence,
     };
     sessions.set(slot.id, slot);
@@ -670,7 +676,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         emit({ type: "session.opened", requestId: input.requestId, sessionId: slot.id, capabilities, restoration: "core", cwd: slot.config.cwd,
           ...(slot.config.persist ? { persistence: initialPersistence } : {}) });
         if (input.history === "replay") for (const value of slot.items.values()) emit({ type: "timeline.item", sessionId: slot.id, item: value });
-        emit({ type: "session.config", sessionId: slot.id, config: configState(slot.native, slot.catalog) });
+        emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot as Slot & { native: DroidSession }) });
         void refreshContext(slot);
         await refreshCommands(slot);
         if (closed || slot.closing) throw new Error("Session closed while discovering commands");
@@ -758,6 +764,54 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
     emit({ type: "session.prompt_result", sessionId: slot.id, clientMessageId: request.clientMessageId, result: { type: "steer", turnId: expectedTurnId } });
     await save(slot);
   }
+  /** A turn is running, so a change to the model would otherwise reach the turn in progress. */
+  const working = (slot: Slot) => slot.busy && !slot.turn?.awaiting;
+  /** What Paseo shows: a change waiting for the turn to end already counts as chosen. */
+  function shownConfig(slot: Slot & { native: DroidSession }) {
+    const state = configState(slot.native, slot.catalog);
+    const pending = slot.pendingSettings;
+    if (!pending) return state;
+    const model = pending.model ?? state.model;
+    return {
+      ...state, model, thinkingOption: pending.thinkingOption ?? state.thinkingOption,
+      thinkingOptions: slot.catalog.models.find((entry) => entry.id === model)?.thinkingOptions ?? [],
+    };
+  }
+  function serialSettings<T>(slot: Slot, work: () => Promise<T>): Promise<T> {
+    const run = slot.settingsWork.then(work);
+    slot.settingsWork = run.then(() => {}, () => {});
+    return run;
+  }
+  async function commitSettings(slot: Slot & { native: DroidSession }, changes: ProviderConfigChanges) {
+    slot.busy = true;
+    try { await updateSessionSettings(slot.native, changes, deps.settingsTimeoutMs); }
+    catch (error) {
+      if (error instanceof DroidSettingsTimeoutError) {
+        await closeSlot(slot);
+        emit({ type: "session.runtime_failed", sessionId: slot.id, error: { message: error.message } });
+      }
+      throw error;
+    }
+    finally { slot.busy = !!slot.turn; }
+    emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot) });
+    void refreshContext(slot);
+    await save(slot);
+  }
+  /** Applies a model or thinking change that waited for its turn to end. */
+  function applyPendingSettings(slot: Slot & { native: DroidSession }): Promise<void> {
+    return serialSettings(slot, async () => {
+      const pending = slot.pendingSettings;
+      if (!pending || working(slot) || slot.closing || slot.failed || closed) return;
+      slot.pendingSettings = undefined;
+      try { await commitSettings(slot, pending); }
+      catch (error) {
+        if (!(error instanceof DroidSettingsTimeoutError)) {
+          emit({ type: "session.notice", sessionId: slot.id, notice: { id: randomUUID(), severity: "error", title: "Droid settings change failed", description: message(error) } });
+          emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot) });
+        }
+      }
+    });
+  }
   async function prompt(slot: Slot & { native: DroidSession }, request: ProviderPrompt) {
     // Drain already received native wakeups before deciding whether a new prompt
     // is admissible. This also closes the foreground/background handoff gap.
@@ -772,6 +826,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       slot.steerWork = work.catch(() => {});
       return work;
     }
+    await applyPendingSettings(slot);
     if (slot.busy || slot.interrupting) throw new Error("Droid is already working; use Steer or stop the active turn before sending another message");
     if (command) {
       if (slot.permissions.hasPending()) throw new Error("Resolve the pending Droid permission or question before running a command.");
@@ -868,7 +923,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         slot.itemRevision++; // The compacted history is a persistence checkpoint too.
         slot.nextNativeTurnId = undefined;
         slot.completedNativeTurns.clear();
-        emit({ type: "session.config", sessionId: slot.id, config: configState(slot.native, slot.catalog) });
+        emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot) });
         await refreshContext(slot);
         await refreshCommands(slot);
         text = `Conversation compacted. Removed ${removedCount} earlier messages.`;
@@ -961,20 +1016,20 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       }
       case "session.configure": {
         const slot = get(input.sessionId);
-        if (slot.busy) throw new Error("Stop the active Droid turn before changing settings");
-        slot.busy = true;
-        try { await updateSessionSettings(slot.native, input.changes, deps.settingsTimeoutMs); }
-        catch (error) {
-          if (error instanceof DroidSettingsTimeoutError) {
-            await closeSlot(slot);
-            emit({ type: "session.runtime_failed", sessionId: slot.id, error: { message: error.message } });
-          }
-          throw error;
-        }
-        finally { slot.busy = !!slot.turn; }
-        emit({ type: "session.config", sessionId: slot.id, config: configState(slot.native, slot.catalog) });
-        void refreshContext(slot);
-        await save(slot);
+        // Like every other agent: a model or thinking change made mid-turn is for the next turn,
+        // and the turn in progress keeps running on the model it started with.
+        const { model, thinkingOption, ...immediate } = input.changes;
+        const later = working(slot) && (model != null || thinkingOption != null);
+        if (later) {
+          reasoning(thinkingOption ?? undefined);
+          slot.pendingSettings = {
+            ...slot.pendingSettings, ...(model != null ? { model } : {}), ...(thinkingOption != null ? { thinkingOption } : {}),
+          };
+        } else await applyPendingSettings(slot);
+        const now = later ? immediate : input.changes;
+        if (!later || now.mode != null || (now.settings && Object.keys(now.settings).length))
+          await serialSettings(slot, () => commitSettings(slot, now));
+        else emit({ type: "session.config", sessionId: slot.id, config: shownConfig(slot) });
         break;
       }
       case "session.close": {

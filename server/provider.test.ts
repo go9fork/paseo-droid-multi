@@ -1863,6 +1863,75 @@ test("closing a buffered stream cancels its presentation timer", async () => {
   } finally { await h.cleanup(); }
 });
 
+const lastConfig = (h: Awaited<ReturnType<typeof setup>>) =>
+  (h.events.findLast((event) => event.type === "session.config") as Extract<ProviderEvent, { type: "session.config" }>).config;
+
+test("a model chosen while a turn runs is shown at once, leaves the turn alone and takes effect for the next turn", async () => {
+  const held = heldTurn();
+  const seen: unknown[] = [];
+  let calls = 0;
+  const script: Script = async function* (native, text) {
+    if (++calls === 1) { yield* held.script(native, text); return; }
+    seen.push(native.settings.modelId);
+    yield result();
+  };
+  const h = await setup(script);
+  try {
+    await h.open(); await h.prompt(); await held.started.promise;
+    const before = h.natives[0].settings.modelId;
+    await h.connection.send({ type: "session.configure", requestId: "mid-turn-model", sessionId: "session", changes: { model: "large-model" } });
+    await h.waitFor("request.completed", (event) => event.requestId === "mid-turn-model");
+    assert.equal(h.events.some((event) => event.type === "request.failed"), false);
+    assert.equal(lastConfig(h).model, "large-model", "The picker shows the new model immediately");
+    assert.equal(h.natives[0].settings.modelId, before, "The running turn keeps its model");
+    held.release.resolve();
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    await h.prompt("next-turn");
+    await h.waitFor("session.turn", (event) => event.state === "completed", h.events.findIndex((event) => event.type === "session.turn" && event.state === "completed") + 1);
+    assert.deepEqual(seen, ["large-model"], "The next turn starts on the chosen model");
+    assert.equal(lastConfig(h).model, "large-model");
+  } finally { held.release.resolve(); await h.cleanup(); }
+});
+
+test("a mode change while a turn runs still applies at once", async () => {
+  const held = heldTurn();
+  const h = await setup(held.script);
+  try {
+    await h.open(); await h.prompt(); await held.started.promise;
+    await h.connection.send({ type: "session.configure", requestId: "mid-turn-mode", sessionId: "session", changes: { mode: "spec" } });
+    await h.waitFor("request.completed", (event) => event.requestId === "mid-turn-mode");
+    assert.equal(lastConfig(h).mode, "spec");
+    assert.equal(h.natives[0].settings.interactionMode, "spec");
+  } finally { held.release.resolve(); await h.cleanup(); }
+});
+
+test("a model change that cannot be applied after the turn is reported and shown as the model actually in use", async () => {
+  const held = heldTurn();
+  const h = await setup(held.script);
+  try {
+    await h.open(); await h.prompt(); await held.started.promise;
+    const original = h.natives[0].settings.modelId;
+    h.natives[0].updateSettings = async () => { throw new Error("model is not available"); };
+    await h.connection.send({ type: "session.configure", requestId: "doomed-model", sessionId: "session", changes: { model: "large-model" } });
+    await h.waitFor("request.completed", (event) => event.requestId === "doomed-model");
+    held.release.resolve();
+    const notice = await h.waitFor("session.notice", (event) => event.notice.severity === "error");
+    assert.match(notice.notice.description ?? "", /model is not available/);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(lastConfig(h).model, original);
+  } finally { held.release.resolve(); await h.cleanup(); }
+});
+
+test("a model changed on an idle session applies immediately", async () => {
+  const h = await setup();
+  try {
+    await h.open();
+    await h.connection.send({ type: "session.configure", requestId: "idle-model", sessionId: "session", changes: { model: "large-model" } });
+    await h.waitFor("request.completed", (event) => event.requestId === "idle-model");
+    assert.equal(h.natives[0].settings.modelId, "large-model");
+  } finally { await h.cleanup(); }
+});
+
 test("a timed-out settings update invalidates the closed session instead of accepting more work", async () => {
   const pending = deferred<void>();
   const h = await setup(successful, { settingsTimeoutMs: 10 });
