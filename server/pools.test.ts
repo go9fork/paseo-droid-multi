@@ -81,5 +81,9 @@ test("reading usage fails safe: no key request to a custom backend, and any fail
   assert.equal(await fetchStandardUsage({ ...request, env: { FACTORY_AIRGAP_ENABLED: "true" } }, { fetch: fetchOk as typeof fetch }), undefined);
   assert.equal(calls, 1);
   assert.equal(await fetchStandardUsage(request, { fetch: (async () => new Response("no", { status: 401 })) as typeof fetch }), undefined);
-  assert.equal(await fetchStandardUsage(request, { fetch: (async () => { throw new Error("offline"); }) as typeof fetch }), undefined);
+  let offline = 0;
+  const flaky = (async () => { offline++; if (offline === 1) throw new TypeError("fetch failed"); return new Response(body, { status: 200 }); }) as typeof fetch;
+  assert.deepEqual(await fetchStandardUsage(request, { fetch: flaky, now: () => now, retry: { retryDelayMs: 0 } }), { status: "unavailable", resetAt: later });
+  assert.equal(offline, 2);
+  assert.equal(await fetchStandardUsage(request, { fetch: (async () => { throw new Error("offline"); }) as typeof fetch, retry: { retryDelayMs: 0 } }), undefined);
 });

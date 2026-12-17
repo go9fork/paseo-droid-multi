@@ -10,7 +10,7 @@ function apiKeyFixture() {
   let status = 200;
   let key: string | undefined = "synthetic-api-key";
   const usage = createDroidUsageSource({
-    now: () => now,
+    now: () => now, retry: { retryDelayMs: 0 },
     apiKey: async (value) => { keyReads.push(value); return key; },
     fetch: async (input, init) => { requests.push({ url: String(input), init });
       return new Response(JSON.stringify({ limits: { standard: { fiveHour: { usedPercent: 5, windowEnd: "2026-10-17T10:00:00Z" } } } }), { status }); },
@@ -64,12 +64,16 @@ test("网络和 HTTP 错误不会暴露上游响应或异常内容", async () =>
   const f = apiKeyFixture();
   const [account] = await f.usage.discover({ kind: "global" });
   f.respond(500);
+  const before = f.requests.length;
   const http = await f.usage.fetch(account.input);
   assert.equal(http.status, "error");
-  const failing = createDroidUsageSource({ apiKey: async () => "k", fetch: async () => { throw new Error("PRIVATE_FETCH_ERROR"); } },
+  assert.equal(f.requests.length - before, 3);
+  const failing = createDroidUsageSource({ apiKey: async () => "k", retry: { retryDelayMs: 0 }, fetch: async () => { throw new Error("PRIVATE_FETCH_ERROR"); } },
     { id: "droid-multi-b", label: "B", apiKeySource: { kind: "config" } });
   const [other] = await failing.discover({ kind: "global" });
   const network = await failing.fetch(other.input);
   assert.equal(network.status, "error");
+  assert.match(JSON.stringify(network), /Could not connect to Factory/);
+  assert(!JSON.stringify(http).includes("PRIVATE"));
   assert(!JSON.stringify(network).includes("PRIVATE_FETCH_ERROR"));
 });

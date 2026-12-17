@@ -1009,6 +1009,37 @@ test("resume reads context from the resumed native session rather than reconstru
   } finally { await h.cleanup(); }
 });
 
+test("a model Droid switches to on its own mid-turn reaches Paseo at once, and so does the switch back", async () => {
+  // Droid swaps the session model when Standard usage runs out, then restores it when usage resets.
+  const fallback = deferred<void>();
+  const restore = deferred<void>();
+  const h = await setup(async function* (native) {
+    native.settings.modelId = "large-model";
+    yield { type: "settings_updated", settings: native.settings } as DroidMessage;
+    await fallback.promise;
+    native.settings.modelId = "test-model";
+    yield { type: "settings_updated", settings: native.settings } as DroidMessage;
+    await restore.promise;
+    yield result();
+  });
+  try {
+    await h.open();
+    const opened = await h.waitFor("session.config");
+    assert.equal(opened.config.model, "test-model");
+    const before = h.events.length;
+    await h.prompt();
+    const switched = await h.waitFor("session.config", (event) => event.config.model === "large-model", before);
+    assert.equal(switched.sessionId, "session");
+    assert.equal(h.terminalTurns().length, 0);
+    const after = h.events.length;
+    fallback.resolve();
+    await h.waitFor("session.config", (event) => event.config.model === "test-model", after);
+    assert.equal(h.terminalTurns().length, 0);
+    restore.resolve();
+    await h.waitFor("session.persistence");
+  } finally { fallback.resolve(); restore.resolve(); await h.cleanup(); }
+});
+
 test("native settings changes refresh the context limit during the active turn", async () => {
   const release = deferred<void>();
   const h = await setup(async function* (native) {

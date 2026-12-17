@@ -1,3 +1,4 @@
+import { requestBilling, type BillingRetryOptions } from "./billing-request";
 import { CLIENT_HEADERS, GLOBAL_ORIGIN, customBackend } from "./usage";
 
 /**
@@ -55,21 +56,20 @@ export function standardUsage(limits: unknown, now: number): StandardUsage {
   return { status: "extra-usage", resetAt: reset };
 }
 
-// A cold connection to the billing API can take over 5 seconds, and a timeout here silently disables the filter.
-const REQUEST_TIMEOUT_MS = 15_000;
+// The model catalog waits for this, so the whole read keeps the former 15 second ceiling. A cold
+// connection can take over 5 seconds, and giving up here silently disables the filter.
+const RETRY: BillingRetryOptions = { attempts: 2, attemptTimeoutMs: 8_000, totalTimeoutMs: 15_000 };
 
 export interface StandardUsageRequest { apiKey: string; env: Readonly<Record<string, string>> }
-export interface PoolDependencies { fetch: typeof fetch; now: () => number }
+export interface PoolDependencies { fetch: typeof fetch; now: () => number; retry?: BillingRetryOptions }
 
 /** Reads whether the account's Standard pool is usable. Undefined when it cannot be told, so no model is blocked. */
 export async function fetchStandardUsage(request: StandardUsageRequest, deps: Partial<PoolDependencies> = {}): Promise<StandardUsage | undefined> {
-  const { fetch: send = (...args) => fetch(...args), now = Date.now } = deps;
+  const { fetch: send = (...args) => fetch(...args), now = Date.now, retry = RETRY } = deps;
   if (customBackend(request.env) || /^(true|1)$/i.test(request.env.FACTORY_AIRGAP_ENABLED ?? "")) return undefined;
   try {
-    const response = await send(`${GLOBAL_ORIGIN}/api/billing/limits`, {
-      method: "GET", headers: { Authorization: `Bearer ${request.apiKey}`, ...CLIENT_HEADERS },
-      redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    return response.ok ? standardUsage(await response.json(), now()) : undefined;
+    const result = await requestBilling(send, `${GLOBAL_ORIGIN}/api/billing/limits`,
+      { Authorization: `Bearer ${request.apiKey}`, ...CLIENT_HEADERS }, retry);
+    return result.kind === "ok" ? standardUsage(result.body, now()) : undefined;
   } catch { return undefined; }
 }
