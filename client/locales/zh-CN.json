@@ -85,5 +85,20 @@
     "notFound": "找不到该账号",
     "keychainUnsupported": "钥匙串仅在 macOS 可用",
     "unknown": "出错了"
+  },
+  "timeline": {
+    "retracted": {
+      "body": "Droid 已丢弃没写完的回复，正在重新生成。如果上方还显示着这条回复的部分内容，请忽略；完整回复在下方。",
+      "withCause": "{{- cause}}{{- body}}",
+      "cause": {
+        "network": "回复到一半时，与模型的连接断开了。",
+        "timeout": "回复到一半时，模型请求超时了。",
+        "overloaded": "回复到一半时，模型服务过载了。",
+        "rateLimited": "模型服务对这次回复做了限流。",
+        "emptyResponse": "模型返回了空回复。"
+      }
+    },
+    "childHistory": "Droid 已无法提供这个子 Agent 的历史记录。",
+    "steerUnconfirmed": "Droid 没有确认收到这条插话。无法确定是否已送达，它可能已经写入 Droid 的会话历史。"
   }
 }

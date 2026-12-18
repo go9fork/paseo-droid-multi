@@ -85,7 +85,7 @@ test("每种语言文件都已注册，插件清单里的简介翻译与之一�
 test("界面用到的所有文案键都存在于语言包", async () => {
   const keys = new Set(Object.keys(flatten(en)));
   const used = new Set<string>();
-  for (const file of ["client/accounts-settings.tsx", "index.client.tsx"]) {
+  for (const file of ["client/accounts-settings.tsx", "client/notices.tsx", "index.client.tsx"]) {
     const code = await readFile(path.join(root, file), "utf8");
     for (const match of code.matchAll(/\b(?:t|message)\(\s*"([\w.]+)"/g)) used.add(match[1]);
     for (const match of code.matchAll(/\bt\(\s*(?:busy|isNew) \? "([\w.]+)" : "([\w.]+)"/g)) { used.add(match[1]); used.add(match[2]); }

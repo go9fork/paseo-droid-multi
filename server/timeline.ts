@@ -1,6 +1,7 @@
 import type { DroidMessage, FactoryDroidMessage } from "./droid-sdk.cjs";
 import type { ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 import { detailForTool, toolResultText, previewToolText, todoUpdateForTool } from "./tool-presentation";
+import { noticeText, retryCause } from "../shared/notices";
 
 type ToolItem = Extract<ProviderTimelineItem, { type: "tool_call" }>;
 type TextItem = Extract<ProviderTimelineItem, { type: "assistant_message" | "reasoning" }>;
@@ -112,7 +113,8 @@ export class DroidTimeline {
         if (found && !this.retractionNotices.has(event.messageId)) {
           this.retractionNotices.add(event.messageId);
           items.push({ type: "notification", id: `droid:retracted:${event.messageId}`, level: "warning",
-            message: retractionNotice(this.retryReason) });
+            // Droid withdraws a draft it is about to regenerate; Paseo keeps any part it already showed.
+            message: noticeText({ notice: "retracted", cause: retryCause(this.retryReason) }) });
         }
         this.retryReason = undefined;
         break;
@@ -261,17 +263,3 @@ export class DroidTimeline {
   }
 }
 
-const retryCauses: Record<string, string> = {
-  network: "The connection to the model dropped mid-reply. ",
-  timeout: "The model request timed out mid-reply. ",
-  overloaded: "The model provider was overloaded mid-reply. ",
-  rate_limited: "The model provider rate-limited the reply. ",
-  empty_response: "The model returned an empty reply. ",
-};
-
-/** Droid withdraws a reply it is about to regenerate (a retried request, a stream time limit, a degenerate output). */
-function retractionNotice(retryReason: string | undefined): string {
-  // Paseo only appends text, so whatever part of the draft it already showed stays on screen.
-  return `${(retryReason && retryCauses[retryReason]) ?? ""}Droid discarded its unfinished reply and is writing it again. ` +
-    "If part of that reply is still shown above, ignore it; the complete reply follows.";
-}

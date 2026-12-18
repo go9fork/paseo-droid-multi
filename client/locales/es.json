@@ -85,5 +85,20 @@
     "notFound": "Cuenta no encontrada",
     "keychainUnsupported": "El llavero solo está disponible en macOS",
     "unknown": "Algo salió mal"
+  },
+  "timeline": {
+    "retracted": {
+      "body": "Droid descartó su respuesta sin terminar y la está escribiendo de nuevo. Si arriba todavía se ve parte de esa respuesta, ignórala; la respuesta completa aparece a continuación.",
+      "withCause": "{{- cause}} {{- body}}",
+      "cause": {
+        "network": "Se perdió la conexión con el modelo a mitad de la respuesta.",
+        "timeout": "La solicitud al modelo agotó el tiempo de espera a mitad de la respuesta.",
+        "overloaded": "El proveedor del modelo se sobrecargó a mitad de la respuesta.",
+        "rateLimited": "El proveedor del modelo limitó la frecuencia de esta respuesta.",
+        "emptyResponse": "El modelo devolvió una respuesta vacía."
+      }
+    },
+    "childHistory": "El historial de este subagente ya no está disponible en Droid.",
+    "steerUnconfirmed": "Droid no confirmó esta indicación de dirección. La entrega no está confirmada; puede que ya esté en el historial nativo."
   }
 }

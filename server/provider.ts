@@ -34,6 +34,7 @@ import {
 import { z } from "zod";
 import { DaemonPool, FileDaemonRecordStore, type DaemonHandle, type DaemonSpec } from "./daemon";
 import { DroidTimeline } from "./timeline";
+import { noticeText } from "../shared/notices";
 import { Permissions } from "./permissions";
 import { modeSettings, presentCatalog, configState, reasoning } from "./catalog";
 import { fetchStandardUsage, type StandardUsage, type StandardUsageRequest } from "./pools";
@@ -388,7 +389,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       childItems(child, child.timeline.replay(ordered as unknown as FactoryDroidMessage[]));
     } catch (error) {
       trace(slot, `child ${child.id.slice(0, 8)} history unavailable: ${message(error)}`);
-      if (warn) childItems(child, [{ type: "notification", id: "droid:child-history", level: "warning", message: "This subagent's history is no longer available from Droid." }]);
+      if (warn) childItems(child, [{ type: "notification", id: "droid:child-history", level: "warning", message: noticeText({ notice: "childHistory" }) }]);
     }
   }
   function announceChild(slot: Slot, child: Child, toolCallId: string | undefined, title: string, kind: string | undefined) {
@@ -926,7 +927,7 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
       const unconfirmed = aborted || error instanceof CommandTimeoutError || error instanceof DroidTimeoutError || error instanceof ConnectionClosedError;
       if (unconfirmed) {
         item(slot, { type: "notification", id: `paseo:steer-unconfirmed:${request.clientMessageId}`, level: "warning",
-          message: `Droid did not acknowledge this steering update. Delivery is unconfirmed; it may already be in native history.\n\n${prepared.timelineText}` });
+          message: noticeText({ notice: "steerUnconfirmed", text: prepared.timelineText }) });
         await save(slot);
       }
       if (aborted || (unconfirmed && slot.activeTurnId !== expectedTurnId && !slot.interrupting && !slot.closing))

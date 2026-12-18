@@ -64,6 +64,8 @@ paseo plugin ls droid-multi
 
 打开「设置 → 插件」，进入 Droid Multi 的「Droid 账号」页。页面跟随应用语言，并翻译成 Paseo 提供的全部语言（阿拉伯语、英语、西班牙语、法语、日语、韩语、巴西葡萄牙语、俄语、简体中文）。英文和简体中文以外的翻译由机器撰写，尚未经母语者校对，欢迎指正。
 
+插件自己在时间线里加的提示（回复被撤回、Droid 已没有子 Agent 的历史、插话未被确认）同样跟随应用语言。Paseo 以英文保存这些提示，所以命令行和没有加载插件界面的地方显示英文原文。
+
 - 列表每行一个账号。行尾的 `···` 菜单用于编辑或删除；点击整行也等同于编辑。
 - 「添加账号」和「编辑」打开同一个弹窗。
 - 添加账号只需填 API Key。账号编号由插件自动分配（`droid-multi-1`、`droid-multi-2`……），用过的账号（已有 `plugin-state/<id>/` 目录）删除后编号不会复用，避免旧会话挂到另一个账号上；还没用过就删掉的账号，编号会空出来。编号显示在编辑弹窗顶部，不能修改。
@@ -194,6 +196,7 @@ SDK 及其 Zod 3 独立打包，避免 Paseo 把它们替换成宿主的 Zod 4�
 - `server/commands.ts`：命令展示、上下文报告和会话额度报告。
 - `server/attachments.ts`：附件校验、原生输入和本地文件引用。
 - `server/accounts.ts`、`server/account-admin.ts`、`shared/accounts-*.ts`、`client/`：多账号、设置页及其 RPC 和语言包。
+- `shared/notices.ts`、`client/notice-transform.ts`、`client/notices.tsx`：插件的时间线提示，以英文保存、按应用语言显示。
 
 参考：[Paseo provider 插件](https://paseo.sh/docs/plugins/providers)和 [Factory SDK](https://docs.factory.com/sdk/typescript)。
 

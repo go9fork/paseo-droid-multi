@@ -85,5 +85,20 @@
     "notFound": "Conta não encontrada",
     "keychainUnsupported": "O Chaveiro só está disponível no macOS",
     "unknown": "Algo deu errado"
+  },
+  "timeline": {
+    "retracted": {
+      "body": "O Droid descartou a resposta inacabada e está escrevendo de novo. Se parte dessa resposta ainda aparecer acima, ignore-a; a resposta completa vem a seguir.",
+      "withCause": "{{- cause}} {{- body}}",
+      "cause": {
+        "network": "A conexão com o modelo caiu no meio da resposta.",
+        "timeout": "A solicitação ao modelo expirou no meio da resposta.",
+        "overloaded": "O provedor do modelo ficou sobrecarregado no meio da resposta.",
+        "rateLimited": "O provedor do modelo limitou a taxa desta resposta.",
+        "emptyResponse": "O modelo retornou uma resposta vazia."
+      }
+    },
+    "childHistory": "O histórico deste subagente não está mais disponível no Droid.",
+    "steerUnconfirmed": "O Droid não confirmou esta atualização de direcionamento. A entrega não foi confirmada; ela pode já estar no histórico nativo."
   }
 }

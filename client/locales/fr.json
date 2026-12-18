@@ -85,5 +85,20 @@
     "notFound": "Compte introuvable",
     "keychainUnsupported": "Le trousseau n’est disponible que sur macOS",
     "unknown": "Une erreur s’est produite"
+  },
+  "timeline": {
+    "retracted": {
+      "body": "Droid a abandonné sa réponse inachevée et la rédige à nouveau. Si une partie de cette réponse s'affiche encore au-dessus, ignorez-la ; la réponse complète suit.",
+      "withCause": "{{- cause}} {{- body}}",
+      "cause": {
+        "network": "La connexion au modèle a été interrompue en cours de réponse.",
+        "timeout": "La requête au modèle a expiré en cours de réponse.",
+        "overloaded": "Le fournisseur du modèle a été surchargé en cours de réponse.",
+        "rateLimited": "Le fournisseur du modèle a limité le débit de cette réponse.",
+        "emptyResponse": "Le modèle a renvoyé une réponse vide."
+      }
+    },
+    "childHistory": "L'historique de ce sous-agent n'est plus disponible dans Droid.",
+    "steerUnconfirmed": "Droid n'a pas confirmé cette consigne de pilotage. La livraison n'est pas confirmée ; elle figure peut-être déjà dans l'historique natif."
   }
 }

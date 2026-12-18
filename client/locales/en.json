@@ -85,5 +85,20 @@
     "notFound": "Account not found",
     "keychainUnsupported": "Keychain is only available on macOS",
     "unknown": "Something went wrong"
+  },
+  "timeline": {
+    "retracted": {
+      "body": "Droid discarded its unfinished reply and is writing it again. If part of that reply is still shown above, ignore it; the complete reply follows.",
+      "withCause": "{{- cause}} {{- body}}",
+      "cause": {
+        "network": "The connection to the model dropped mid-reply.",
+        "timeout": "The model request timed out mid-reply.",
+        "overloaded": "The model provider was overloaded mid-reply.",
+        "rateLimited": "The model provider rate-limited the reply.",
+        "emptyResponse": "The model returned an empty reply."
+      }
+    },
+    "childHistory": "This subagent's history is no longer available from Droid.",
+    "steerUnconfirmed": "Droid did not acknowledge this steering update. Delivery is unconfirmed; it may already be in native history."
   }
 }

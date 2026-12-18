@@ -64,6 +64,8 @@ If `paseo` is not on your PATH, the macOS desktop app bundles it at `/Applicatio
 
 Open **Settings → Plugins**, then the **Droid accounts** page of Droid Multi. The page follows the app language and is translated into every language Paseo offers (Arabic, English, Spanish, French, Japanese, Korean, Brazilian Portuguese, Russian, Simplified Chinese). The translations other than English and Simplified Chinese are machine-written and have not been reviewed by native speakers; corrections are welcome.
 
+The plugin's own timeline notices (a withdrawn reply, a subagent history Droid no longer has, an unconfirmed steering update) follow the app language too. Paseo stores them in English, so the CLI and older history viewers without the plugin show the English text.
+
 - The list shows one account per row. The `···` menu at the end of a row edits or deletes the account; clicking the row also edits it.
 - **Add account** and **Edit** open the same dialog.
 - Adding an account asks only for its API key. The plugin numbers the account itself (`droid-multi-1`, `droid-multi-2`, ...); the number of an account that has been used (it has a `plugin-state/<id>/` directory) is not reused after a deletion, so old sessions cannot attach to a different account, while an account deleted before it ever ran frees its number. The ID is shown at the top of the edit dialog and cannot be changed.
@@ -194,6 +196,7 @@ The plugin targets `@factory/droid-sdk` 0.12.0. The SDK's `startDaemon()` starts
 - `server/commands.ts`: command presentation, context reports, and session quota reports.
 - `server/attachments.ts`: attachment validation, native inputs, and local file references.
 - `server/accounts.ts`, `server/account-admin.ts`, `shared/accounts-*.ts`, `client/`: multiple accounts, the settings page, its RPCs, and translations.
+- `shared/notices.ts`, `client/notice-transform.ts`, `client/notices.tsx`: the plugin's timeline notices, stored in English and shown in the app language.
 
 References: [Paseo provider plugins](https://paseo.sh/docs/plugins/providers) and [Factory SDK](https://docs.factory.com/sdk/typescript).
 
