@@ -818,6 +818,32 @@ test("a quota read timeout releases command admission without closing the health
   } finally { await h.cleanup(); }
 });
 
+test("Droid reporting its own compaction as working state does not cancel /compact", async () => {
+  // Droid 1.36 reports compacting_conversation, then idle, while it runs a /compact the client asked for.
+  const h = await setup(successful, {
+    compact: async (native) => {
+      native.notify({ type: "droid_working_state_changed", newState: "compacting_conversation" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      native.notify({ type: "droid_working_state_changed", newState: "idle" });
+      return { removedCount: 3 };
+    },
+  });
+  try {
+    await h.open();
+    const before = h.events.length;
+    const receipt = await runCommand(h, "compact", "", "self-reported-compaction");
+    assert.equal(receipt.result.type, "completed");
+    const later = h.events.slice(before);
+    assert.equal(later.some((event) => event.type === "session.runtime_failed"), false);
+    assert.equal(later.some((event) => event.type === "session.turn"), false);
+    assert.ok(later.some((event) => event.type === "timeline.item" && event.item.type === "assistant_message" && /Removed 3 earlier messages/.test(event.item.text)));
+    assert.equal(h.natives[0].interruptCalls, 0);
+    await h.prompt("after-self-reported-compaction");
+    await h.waitFor("session.turn", (event) => event.state === "completed");
+    assert.equal(h.natives[0].streamCalls, 1);
+  } finally { await h.cleanup(); }
+});
+
 test("an SDK compaction timeout also invalidates its uncertain session", async () => {
   const h = await setup(successful, { compact: async () => { throw new DroidTimeoutError("Native request timed out"); } });
   try {

@@ -201,6 +201,8 @@ interface Slot {
   commandDiscoveryWarning?: boolean;
   commandWork?: Promise<void>;
   commandKind?: string;
+  /** A /compact request has reached Droid, which reports that compaction as its own working state. */
+  compacting?: boolean;
   opening?: Promise<void>;
   task?: Promise<void>;
   busy: boolean;
@@ -621,7 +623,9 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         event.type === "tool_call" || event.type === "tool_call_delta";
     if (work && slot.turn?.awaiting) slot.turn.awaiting = false;
     if (work && slot.turn?.idleTimer) { clearTimeout(slot.turn.idleTimer); slot.turn.idleTimer = undefined; }
-    if (work && !slot.turn) {
+    // Opening a turn here would abort the /compact command that this work belongs to.
+    const ownCompaction = slot.compacting && event.type === "working_state_changed";
+    if (work && !slot.turn && !ownCompaction) {
       trace(slot, `work without an open turn: ${event.type}${event.type === "working_state_changed" ? ` state=${event.state}` : ""}`);
       beginTurn(slot, "background");
     }
@@ -1108,12 +1112,16 @@ function connection(launch: ProviderLaunch, capabilities: readonly string[], dep
         try {
           ({ removedCount } = await commandWait(async () => {
             compactionStarted = true;
+            slot.compacting = true;
             return slot.native.compact(command.arguments ? { customInstructions: command.arguments } : undefined);
           }, controller.signal, deps.compactionTimeoutMs ?? COMPACTION_TIMEOUT_MS));
         } catch (error) {
           if (compactionStarted && (error instanceof CommandTimeoutError || error instanceof DroidTimeoutError || controller.signal.aborted))
             await failRuntime(slot, new Error("Droid compaction could not be confirmed; reopen the session before continuing."));
           throw error;
+        } finally {
+          // Queued behind the notifications Droid sent before answering, so they still count as this compaction.
+          if (compactionStarted) void enqueue(slot, () => { slot.compacting = false; });
         }
         slot.contextRevision++;
         slot.itemRevision++; // The compacted history is a persistence checkpoint too.
