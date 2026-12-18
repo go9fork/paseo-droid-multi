@@ -129,6 +129,38 @@ test("retraction discards unpublished text, clears all matching blocks and warns
   validate(retracted);
 });
 
+function retry(reason: string): DroidMessage { return { type: "llm_retry", attempt: 1, reason } as DroidMessage; }
+
+function notice(items: ProviderTimelineItem[]): string | undefined {
+  const found = items.find((item) => item.type === "notification");
+  return found?.type === "notification" ? found.message : undefined;
+}
+
+test("a retraction after a retried request names the cause and says the reply is being rewritten", () => {
+  const timeline = new DroidTimeline();
+  timeline.handle(delta("dropped", "Half an answer"));
+  timeline.flush();
+  timeline.handle(retry("network"));
+  const message = notice(timeline.handle(retract("dropped")));
+  assert.match(message ?? "", /^The connection to the model dropped mid-reply\. Droid discarded its unfinished reply and is writing it again\./);
+  assert.match(message ?? "", /the complete reply follows/);
+  assert.doesNotMatch(message ?? "", /invalid/i);
+  timeline.handle(delta("other", "Later draft"));
+  assert.doesNotMatch(notice(timeline.handle(retract("other"))) ?? "", /connection/, "One retry explains one withdrawal");
+});
+
+test("a retraction without a pending retry, or after the retried reply finished, uses the generic notice", () => {
+  const timeline = new DroidTimeline();
+  timeline.handle(retry("overloaded"));
+  timeline.handle(assistant("settled", "Finished after the retry"));
+  timeline.handle(delta("later", "Draft"));
+  const message = notice(timeline.handle(retract("later")));
+  assert.match(message ?? "", /^Droid discarded its unfinished reply and is writing it again\./);
+  const unknown = new DroidTimeline();
+  unknown.handle(delta("odd", "Draft"));
+  unknown.handle(retry("unknown"));
+  assert.match(notice(unknown.handle(retract("odd"))) ?? "", /^Droid discarded/);
+});
 test("retraction before the first flush never publishes withdrawn content", () => {
   const timeline = new DroidTimeline();
   timeline.handle(delta("never-visible", "Unpublished withdrawn content"));

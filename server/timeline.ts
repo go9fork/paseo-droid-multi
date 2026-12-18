@@ -15,6 +15,7 @@ export class DroidTimeline {
   private readonly pendingText = new Map<string, { messageId: string; blockIndex: number; type: TextItem["type"]; chunks: string[]; length: number }>();
   private pendingCharacters = 0;
   private readonly retractionNotices = new Set<string>();
+  private retryReason: string | undefined;
   /** Subagent session behind each Task call, so every later update of that call keeps pointing at it. */
   private readonly childSessions = new Map<string, string>();
 
@@ -52,6 +53,7 @@ export class DroidTimeline {
     this.fingerprints.clear();
     this.publishedText.clear();
     this.retractionNotices.clear();
+    this.retryReason = undefined;
   }
 
   handle(event: DroidMessage): ProviderTimelineItem[] {
@@ -84,6 +86,8 @@ export class DroidTimeline {
         break;
       }
       case "assistant":
+        // A finished message settles any earlier retry, so it cannot explain a later withdrawal.
+        this.retryReason = undefined;
         items = this.message(event.message, false);
         if (!event.message.content.some((block) => block.type === "text") && event.text) {
           items.push(this.setText(event.message.id, 0, "assistant_message", event.text));
@@ -108,10 +112,14 @@ export class DroidTimeline {
         if (found && !this.retractionNotices.has(event.messageId)) {
           this.retractionNotices.add(event.messageId);
           items.push({ type: "notification", id: `droid:retracted:${event.messageId}`, level: "warning",
-            message: "Droid withdrew an earlier response. Treat that response as invalid. This Paseo version may still display the withdrawn text." });
+            message: retractionNotice(this.retryReason) });
         }
+        this.retryReason = undefined;
         break;
       }
+      case "llm_retry":
+        this.retryReason = event.reason;
+        break;
       case "tool_call":
         items = [this.tool(event.toolUseId, event.name, event.input)];
         break;
@@ -251,4 +259,19 @@ export class DroidTimeline {
       return true;
     });
   }
+}
+
+const retryCauses: Record<string, string> = {
+  network: "The connection to the model dropped mid-reply. ",
+  timeout: "The model request timed out mid-reply. ",
+  overloaded: "The model provider was overloaded mid-reply. ",
+  rate_limited: "The model provider rate-limited the reply. ",
+  empty_response: "The model returned an empty reply. ",
+};
+
+/** Droid withdraws a reply it is about to regenerate (a retried request, a stream time limit, a degenerate output). */
+function retractionNotice(retryReason: string | undefined): string {
+  // Paseo only appends text, so whatever part of the draft it already showed stays on screen.
+  return `${(retryReason && retryCauses[retryReason]) ?? ""}Droid discarded its unfinished reply and is writing it again. ` +
+    "If part of that reply is still shown above, ignore it; the complete reply follows.";
 }
